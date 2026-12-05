@@ -2,15 +2,23 @@
 (function (root) {
   'use strict';
 
-  var SCHEMA = 1;
+  var SCHEMA = 2;
   var DEFAULT_CATS = ['Flights', 'Stay', 'Local transport', 'Food', 'Activities', 'Shopping',
     'Visa and insurance', 'Forex and fees', 'Miscellaneous'];
   var BASES = { total: 'Total', day: 'Per day', person: 'Per person', pday: 'Per person/day' };
   var STATUSES = ['planning', 'ongoing', 'done'];
-  var COLLECTIONS = ['trips', 'cats', 'lines', 'exp', 'rec'];
+  var COLLECTIONS = ['trips', 'cats', 'lines', 'exp', 'rec', 'chk', 'chkd'];
+  var CHK_GROUPS = ['Documents', 'Bookings', 'Money', 'Health', 'Packing', 'Before leaving'];
+  var CHK_STARTER = [
+    ['Documents', 'Passport valid for 6+ months'], ['Documents', 'Visa / e-visa approved'], ['Documents', 'Travel insurance'],
+    ['Documents', 'ID card and copies (print + phone)'], ['Bookings', 'Flight tickets'], ['Bookings', 'Hotel bookings'],
+    ['Bookings', 'Airport transfer'], ['Money', 'Forex / travel card loaded'], ['Money', 'Bank told about travel'],
+    ['Health', 'Personal medicines'], ['Packing', 'Phone charger and power bank'], ['Packing', 'Travel adapter'],
+    ['Packing', 'Clothes for the weather'], ['Before leaving', 'Web check-in done'], ['Before leaving', 'International roaming / SIM']
+  ];
 
   function emptyData() {
-    return { schema: SCHEMA, kind: 'trip-budget', settings: { home: 'INR', t: 0 }, trips: [], cats: [], lines: [], exp: [], rec: [] };
+    return { schema: SCHEMA, kind: 'trip-budget', settings: { home: 'INR', t: 0 }, trips: [], cats: [], lines: [], exp: [], rec: [], chk: [], chkd: [] };
   }
   /* Accept anything (old copy, Drive file, backup) and return a well-formed data object. */
   function normalise(d) {
@@ -177,6 +185,122 @@
   function tripLines(data, tripId) { return live(data.lines).filter(function (l) { return l.trip === tripId; }); }
   function tripExp(data, tripId) { return live(data.exp).filter(function (e) { return e.trip === tripId; }); }
   function tripRec(data, tripId) { return live(data.rec).filter(function (r) { return r.trip === tripId; }); }
+
+  /* ---------- Drive folder per trip ----------
+     trip.folder = { id, name } once the folder exists in Drive; trip.wantFolder = 1 while it still has to be made. */
+  function tripFolderName(trip) {
+    var n = String(trip.name || 'Trip').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Trip';
+    return n + (isIso(trip.start) ? ' (' + trip.start + ')' : '');
+  }
+  function tripsNeedingFolder(data) {
+    return live(data.trips).filter(function (t) { return t.wantFolder && !(t.folder && t.folder.id); });
+  }
+  function tripsToRename(data) {
+    return live(data.trips).filter(function (t) { return t.folder && t.folder.id && t.folder.name !== tripFolderName(t); });
+  }
+
+  /* ---------- checklist ----------
+     chk  [ { id, trip, text, grp, who: [names] (empty = every traveller), due, note, o, t, del } ]
+     chkd [ { id, trip, item, who, done 0|1, t } ]  one record per item and person, so two people ticking
+     the same item on different devices never overwrite each other. */
+  function chkPeople(trip) {
+    var p = ((trip && trip.people) || []).map(function (x) { return String(x).trim(); }).filter(Boolean);
+    return p.length ? p.filter(function (x, i) { return p.indexOf(x) === i; }) : ['Me'];
+  }
+  function chkGroups(data, tripId) {
+    var g = CHK_GROUPS.slice();
+    live(data.chk).forEach(function (c) { if (c.trip === tripId && c.grp && g.indexOf(c.grp) < 0) g.push(c.grp); });
+    return g;
+  }
+  function tripChk(data, tripId) {
+    var g = chkGroups(data, tripId);
+    return live(data.chk).filter(function (c) { return c.trip === tripId; }).sort(function (a, b) {
+      var ga = g.indexOf(a.grp || 'Other'), gb = g.indexOf(b.grp || 'Other');
+      if (ga < 0) ga = 999;
+      if (gb < 0) gb = 999;
+      return ga - gb || (a.o || 0) - (b.o || 0) || (a.t || 0) - (b.t || 0);
+    });
+  }
+  function chkAssignees(item, trip) {
+    var w = (item.who || []).map(function (x) { return String(x).trim(); }).filter(Boolean);
+    return w.length ? w : chkPeople(trip);
+  }
+  function chkDoneId(itemId, who) { return hashId('cd', itemId + '|' + who); }
+  function chkIndex(data, tripId) {
+    var idx = Object.create(null);
+    (data.chkd || []).forEach(function (r) { if (r.trip === tripId && !r.del) idx[r.item + '|' + r.who] = r; });
+    return idx;
+  }
+  function chkIsDone(idx, itemId, who) { var r = idx[itemId + '|' + who]; return !!(r && r.done); }
+  function setChkDone(data, tripId, itemId, who, done, now) {
+    now = now || Date.now();
+    var id = chkDoneId(itemId, who), r = byId(data.chkd, id);
+    if (r) { r.done = done ? 1 : 0; r.t = now; delete r.del; }
+    else data.chkd.push({ id: id, trip: tripId, item: itemId, who: who, done: done ? 1 : 0, t: now });
+  }
+  /* A traveller was renamed in the trip form: move their assignments and ticks to the new name. */
+  function renameChkPerson(data, tripId, from, to, now) {
+    now = now || Date.now();
+    live(data.chk).forEach(function (c) {
+      if (c.trip !== tripId || !(c.who || []).length) return;
+      var i = c.who.indexOf(from); if (i < 0) return;
+      c.who = c.who.slice(); c.who[i] = to; c.t = now;
+    });
+    live(data.chkd).filter(function (r) { return r.trip === tripId && r.who === from; }).forEach(function (r) {
+      setChkDone(data, tripId, r.item, to, r.done, now);
+      r.del = 1; r.t = now;
+    });
+  }
+  function addChkItem(data, tripId, f, now) {
+    now = now || Date.now();
+    var o = live(data.chk).filter(function (c) { return c.trip === tripId; }).reduce(function (m, c) { return Math.max(m, c.o || 0); }, -1) + 1;
+    var item = { id: newId(), trip: tripId, text: String(f.text || '').trim(), grp: String(f.grp || 'Other').trim() || 'Other',
+      who: (f.who || []).filter(Boolean), due: isIso(f.due) ? f.due : '', note: String(f.note || '').trim(), o: o, t: now };
+    data.chk.push(item);
+    return item;
+  }
+  /* Adds the starter list, skipping any item whose text is already on the trip. */
+  function addStarterChecklist(data, tripId, now) {
+    now = now || Date.now();
+    var have = Object.create(null), n = 0;
+    tripChk(data, tripId).forEach(function (c) { have[c.text.toLowerCase()] = 1; });
+    CHK_STARTER.forEach(function (s) {
+      if (have[s[1].toLowerCase()]) return;
+      addChkItem(data, tripId, { grp: s[0], text: s[1] }, now); n++;
+    });
+    return n;
+  }
+  /* Everything the checklist dashboard shows. A "task" is one item for one person. */
+  function chkSummary(data, tripId, todayIso) {
+    var trip = getTrip(data, tripId); if (!trip) return null;
+    todayIso = todayIso || isoToday();
+    var people = chkPeople(trip), idx = chkIndex(data, tripId), items = tripChk(data, tripId);
+    var per = Object.create(null), grp = Object.create(null), groups = [], total = 0, done = 0, complete = 0, overdue = [], dueSoon = [];
+    people.forEach(function (p) { per[p] = { name: p, total: 0, done: 0 }; });
+    items.forEach(function (c) {
+      var who = chkAssignees(c, trip), d = 0, g = c.grp || 'Other';
+      if (!grp[g]) { grp[g] = { name: g, total: 0, done: 0, items: 0 }; groups.push(grp[g]); }
+      grp[g].items++;
+      who.forEach(function (p) {
+        if (!per[p]) per[p] = { name: p, total: 0, done: 0, extra: 1 };
+        var ok = chkIsDone(idx, c.id, p);
+        per[p].total++; grp[g].total++; total++;
+        if (ok) { per[p].done++; grp[g].done++; done++; d++; }
+      });
+      var full = who.length > 0 && d === who.length;
+      if (full) complete++;
+      else if (isIso(c.due)) {
+        var left = who.filter(function (p) { return !chkIsDone(idx, c.id, p); });
+        if (c.due < todayIso) overdue.push({ item: c, left: left });
+        else if (daysBetween(todayIso, c.due) <= 7) dueSoon.push({ item: c, left: left });
+      }
+    });
+    var persons = Object.keys(per).map(function (k) { var r = per[k]; r.open = r.total - r.done; r.pct = r.total ? r.done / r.total : null; return r; });
+    groups.forEach(function (g) { g.pct = g.total ? g.done / g.total : null; });
+    var byDue = function (a, b) { return a.item.due < b.item.due ? -1 : a.item.due > b.item.due ? 1 : 0; };
+    return { people: people, items: items.length, complete: complete, total: total, done: done, open: total - done,
+      pct: total ? done / total : null, persons: persons, groups: groups, overdue: overdue.sort(byDue), dueSoon: dueSoon.sort(byDue), index: idx };
+  }
 
   function tripDays(trip) {
     if (!trip || !isIso(trip.start) || !isIso(trip.end)) return 1;
@@ -345,7 +469,7 @@
       id: newId(), name: f.name || 'New trip', dest: f.dest || '', start: f.start || '', end: f.end || '',
       n: Math.max(1, +f.n || 1), cur: f.cur || data.settings.home || 'INR', tcur: f.tcur || '', rate: +f.rate || 0,
       status: f.status || 'planning', cap: f.cap > 0 ? +f.cap : null, arch: 0, people: f.people || [],
-      split: f.split || { mode: 'equal', w: {} }, t: now
+      split: f.split || { mode: 'equal', w: {} }, wantFolder: f.wantFolder ? 1 : 0, t: now
     };
     data.trips.push(trip);
     seedCats(data, trip.id, DEFAULT_CATS, now);
@@ -357,6 +481,7 @@
     var src = getTrip(data, tripId); if (!src) return null;
     var copy = JSON.parse(JSON.stringify(src));
     copy.id = newId(); copy.name = src.name + ' (copy)'; copy.status = 'planning'; copy.arch = 0; copy.t = now;
+    delete copy.folder; copy.wantFolder = data.settings.tripFolders === 0 ? 0 : 1;   // the copy gets its own Drive folder
     data.trips.push(copy);
     var map = Object.create(null);
     tripCats(data, tripId).forEach(function (c) { var id = newId(); map[c.id] = id; data.cats.push({ id: id, trip: copy.id, name: c.name, o: c.o, t: now }); });
@@ -367,6 +492,10 @@
     tripRec(data, tripId).forEach(function (r) {
       var nr = JSON.parse(JSON.stringify(r)); nr.id = newId(); nr.trip = copy.id; nr.cat = map[r.cat] || r.cat; nr.t = now;
       data.rec.push(nr);
+    });
+    tripChk(data, tripId).forEach(function (c) {                          // checklist items are copied, ticks are not
+      var nc = JSON.parse(JSON.stringify(c)); nc.id = newId(); nc.trip = copy.id; nc.t = now; delete nc.files;
+      data.chk.push(nc);
     });
     return copy;
   }
@@ -529,6 +658,14 @@
     ex(0, 'Shopping', 4000, 'INR', 'Sam', 'Card', 'Sample souvenirs');
     ex(0, 'Food', 800, 'THB', 'Alex', 'Cash', 'Street food');
     data.rec.push({ id: newId(), trip: trip.id, cat: c['Local transport'], a: 150, cur: 'THB', by: 'Sam', mode: 'Cash', note: 'Daily metro', t: now });
+    var pass = addChkItem(data, trip.id, { grp: 'Documents', text: 'Passport valid for 6+ months' }, now);
+    var visa = addChkItem(data, trip.id, { grp: 'Documents', text: 'Visa on arrival form filled' }, now);
+    var hotel = addChkItem(data, trip.id, { grp: 'Bookings', text: 'Hotel booking confirmation', who: ['Alex'] }, now);
+    addChkItem(data, trip.id, { grp: 'Money', text: 'Forex card loaded', who: ['Sam'], due: addDays(todayIso, -3) }, now);
+    addChkItem(data, trip.id, { grp: 'Packing', text: 'Travel adapter' }, now);
+    addChkItem(data, trip.id, { grp: 'Before leaving', text: 'Book a tuk-tuk tour', who: ['Alex'], due: addDays(todayIso, 2) }, now);
+    setChkDone(data, trip.id, pass.id, 'Alex', 1, now); setChkDone(data, trip.id, pass.id, 'Sam', 1, now);
+    setChkDone(data, trip.id, visa.id, 'Alex', 1, now); setChkDone(data, trip.id, hotel.id, 'Alex', 1, now);
     return trip;
   }
 
@@ -542,7 +679,11 @@
     elapsedDays: elapsedDays, summary: summary, perDay: perDay, shares: shares, cumulative: cumulative, settle: settle,
     newTrip: newTrip, duplicateTrip: duplicateTrip, deleteTrip: deleteTrip,
     recId: recId, recForDate: recForDate, recRecord: recRecord, applyRecurring: applyRecurring,
-    exportRows: exportRows, planImport: planImport, applyImport: applyImport, sampleTrip: sampleTrip
+    exportRows: exportRows, planImport: planImport, applyImport: applyImport, sampleTrip: sampleTrip,
+    CHK_GROUPS: CHK_GROUPS, CHK_STARTER: CHK_STARTER, chkPeople: chkPeople, chkGroups: chkGroups, tripChk: tripChk, chkAssignees: chkAssignees,
+    chkDoneId: chkDoneId, chkIndex: chkIndex, chkIsDone: chkIsDone, setChkDone: setChkDone, addChkItem: addChkItem,
+    addStarterChecklist: addStarterChecklist, chkSummary: chkSummary, renameChkPerson: renameChkPerson,
+    tripFolderName: tripFolderName, tripsNeedingFolder: tripsNeedingFolder, tripsToRename: tripsToRename
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TripCore = api;

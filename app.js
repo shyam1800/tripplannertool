@@ -17,7 +17,7 @@
 
   var data = Core.normalise(readJSON(K.data, null));
   var meta = readJSON(K.meta, { dirty: false, fileId: null, sig: null, lastSync: 0, email: '', connected: false });
-  var ui = Object.assign({ tripId: null, showArchived: false, expCat: '', last: {}, repDay: false }, readJSON(K.ui, {}));
+  var ui = Object.assign({ tripId: null, showArchived: false, expCat: '', last: {}, repDay: false, chkWho: '', chkShow: 'all', chkGrp: '' }, readJSON(K.ui, {}));
   var route = 'trips', editingId = null, changeSeq = 0, pendingRender = false, pendingImport = null;
 
   function saveData() { writeJSON(K.data, data); }
@@ -98,8 +98,8 @@
   function home() { var t = trip(); return t ? t.cur : (data.settings.home || 'INR'); }
 
   /* ───────────── routing and rendering ───────────── */
-  var TITLES = { trips: 'Trips', dash: 'Overview', plan: 'Plan', exp: 'Spending', reports: 'Reports', settings: 'Settings' };
-  var TRIP_ROUTES = { dash: 1, plan: 1, exp: 1, reports: 1 };
+  var TITLES = { trips: 'Trips', dash: 'Overview', plan: 'Plan', exp: 'Spending', chk: 'Checklist', reports: 'Reports', settings: 'Settings' };
+  var TRIP_ROUTES = { dash: 1, plan: 1, exp: 1, chk: 1, reports: 1 };
   function setRoute() {
     var r = location.hash.replace(/^#/, '').split('/')[0];
     route = TITLES[r] ? r : (trip() ? 'dash' : 'trips');
@@ -125,7 +125,7 @@
       if (a.dataset.route === r) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
       a.classList.toggle('off', !!TRIP_ROUTES[a.dataset.route] && !t);
     });
-    var html = { trips: viewTrips, dash: viewDash, plan: viewPlan, exp: viewExp, reports: viewReports, settings: viewSettings }[r]();
+    var html = { trips: viewTrips, dash: viewDash, plan: viewPlan, exp: viewExp, chk: viewChk, reports: viewReports, settings: viewSettings }[r]();
     $('view').innerHTML = html;
     document.title = TITLES[r] + (t && TRIP_ROUTES[r] ? ' · ' + t.name : '') + ' – Trip Budget';
   }
@@ -164,7 +164,8 @@
     return '<div class="trip-head"><div class="meta"><span class="tag st-' + esc(t.status) + '">' + statusLabel(t.status) + '</span> ' +
       esc(t.dest ? t.dest + ' · ' : '') + esc(fmtRange(t)) + esc(day) + ' · ' + Core.travellers(t) + (Core.travellers(t) === 1 ? ' traveller' : ' travellers') +
       (t.tcur ? ' · 1 ' + esc(t.tcur) + ' = ' + esc(nf.format(t.rate || 0)) + ' ' + esc(t.cur) : '') + '</div>' +
-      '<div class="actions"><button type="button" class="btn small" data-action="trip-edit">Edit trip</button>' +
+      '<div class="actions">' + (t.folder && t.folder.id ? '<a class="btn small" href="' + esc(folderUrl(t.folder.id)) + '" target="_blank" rel="noopener">Drive folder</a>' : '') +
+      '<button type="button" class="btn small" data-action="trip-edit">Edit trip</button>' +
       '<button type="button" class="btn small" data-action="trip-menu" aria-label="More trip actions">More…</button></div></div>';
   }
   function viewDash() {
@@ -186,7 +187,8 @@
       out += '<p class="small muted">Projection: prepaid items and anything before the start count once; the rest is scaled from ' + s.elapsed + ' of ' + s.days + ' days.</p>';
     }
     if (s.unconverted) out += '<p class="notice over">' + s.unconverted + ' item(s) use a currency without a rate and are left out of the totals. Edit them or set the trip rate.</p>';
-    out += '<section class="card"><div class="section-head"><h2>By category</h2><a class="btn small" href="#plan">Edit plan</a></div>' + catTable(s, c) + '</section></div>';
+    out += '<section class="card"><div class="section-head"><h2>By category</h2><a class="btn small" href="#plan">Edit plan</a></div>' + catTable(s, c) + '</section>';
+    out += chkDashCard(t) + '</div>';
     return out;
   }
   function kpi(label, value, sub, over) {
@@ -311,6 +313,151 @@
       (items.length ? '<button type="button" class="btn small sea" data-action="rec-apply">Apply now…</button>' : '') + '</div></details>';
   }
 
+  /* ───────────── 4b. checklist ───────────── */
+  function hasNames(t) { return (t.people || []).some(function (p) { return String(p).trim(); }); }
+  function progRow(label, done, total, late, filterName) {
+    var p = total ? done / total : 0;
+    var name = filterName != null
+      ? '<button type="button" class="linkbtn" data-action="chk-who" data-who="' + esc(filterName) + '" aria-label="Show only ' + esc(label) + '’s items">' + esc(label) + '</button>'
+      : '<span>' + esc(label) + '</span>';
+    return '<div class="share-row prog">' + name + bar(p, false, label + ' ' + pct(p) + ' done') +
+      '<span class="num small">' + done + ' of ' + total + ' · ' + (total ? pct(p) : '–') + (late ? ' ' + overTag(late + ' overdue') : '') + '</span></div>';
+  }
+  function overdueFor(s, name) { return s.overdue.filter(function (o) { return o.left.indexOf(name) >= 0; }).length; }
+  /* Compact card on the Overview screen. */
+  function chkDashCard(t) {
+    var s = Core.chkSummary(data, t.id, today());
+    if (!s.items) return '<section class="card"><div class="section-head"><h2>Checklist</h2><a class="btn small" href="#chk">Open checklist</a></div><p class="muted small">No checklist yet – add documents, bookings and packing items, for one person or for everyone.</p></section>';
+    return '<section class="card"><div class="section-head"><h2>Checklist <span class="num muted">' + pct(s.pct) + '</span></h2><a class="btn small" href="#chk">Open checklist</a></div>' +
+      '<p class="small muted" style="margin-bottom:6px">' + s.done + ' of ' + s.total + ' tasks done · ' + s.complete + ' of ' + s.items + ' items complete' + (s.overdue.length ? ' · <span class="neg">' + s.overdue.length + ' overdue</span>' : '') + '</p>' +
+      s.persons.filter(function (r) { return r.total; }).map(function (r) { return progRow(r.name, r.done, r.total, overdueFor(s, r.name), null); }).join('') + '</section>';
+  }
+  function chkDashboard(s) {
+    var out = '<div class="kpis">' +
+      kpi('Overall done', pct(s.pct), bar(s.pct, false, pct(s.pct) + ' done') + ' ' + s.done + ' of ' + s.total + ' tasks') +
+      kpi('Items complete', s.complete + ' / ' + s.items, 'Complete when everyone assigned has ticked it') +
+      kpi('Open tasks', String(s.open), s.dueSoon.length ? s.dueSoon.length + ' due in the next 7 days' : 'Nothing due in the next 7 days') +
+      kpi('Overdue', '<span class="' + (s.overdue.length ? 'neg' : '') + '">' + s.overdue.length + '</span>', s.overdue.length ? overTag('Past due date') : 'All on time', s.overdue.length > 0) + '</div>';
+    out += '<div class="report-grid">';
+    out += '<section class="card"><div class="section-head"><h2>By person</h2>' + (ui.chkWho ? '<button type="button" class="btn small" data-action="chk-who" data-who="">Show everyone</button>' : '') + '</div>' +
+      s.persons.filter(function (r) { return r.total || !r.extra; }).map(function (r) { return progRow(r.name + (r.extra ? ' (not in traveller list)' : ''), r.done, r.total, overdueFor(s, r.name), r.name); }).join('') +
+      '<p class="small muted" style="margin-top:6px">Tap a name to see only that person’s items.</p></section>';
+    out += '<section class="card"><div class="section-head"><h2>By section</h2></div>' +
+      s.groups.map(function (g) { return progRow(g.name, g.done, g.total, 0, null); }).join('') + '</section>';
+    var alerts = s.overdue.map(function (o) { return { o: o, late: true }; }).concat(s.dueSoon.map(function (o) { return { o: o, late: false }; }));
+    if (alerts.length) {
+      out += '<section class="card full"><div class="section-head"><h2>Overdue and due soon</h2></div><ul class="chk-alerts">' + alerts.map(function (a) {
+        var c = a.o.item;
+        return '<li><span><b>' + esc(c.text) + '</b><br><span class="small muted">' + esc(c.grp || 'Other') + ' · waiting on ' + esc(a.o.left.join(', ')) + '</span></span>' +
+          (a.late ? overTag('Overdue · ' + fmtDate(c.due, true)) : '<span class="tag">Due ' + esc(fmtDate(c.due, true)) + '</span>') + '</li>';
+      }).join('') + '</ul></section>';
+    }
+    return out + '</div>';
+  }
+  function chkRow(c, t, idx, td) {
+    var who = Core.chkAssignees(c, t);
+    if (ui.chkWho && who.indexOf(ui.chkWho) < 0) return '';
+    var shown = ui.chkWho ? [ui.chkWho] : who;
+    var isDone = function (p) { return Core.chkIsDone(idx, c.id, p); };
+    var full = shown.every(isDone), allDone = who.every(isDone);
+    if (ui.chkShow === 'open' && full) return '';
+    if (ui.chkShow === 'done' && !full) return '';
+    var bits = [(c.who && c.who.length ? 'For ' + who.join(', ') : 'For everyone') + (who.length > 1 ? ' · ' + who.filter(isDone).length + '/' + who.length + ' done' : '')];
+    if (c.note) bits.push(c.note);
+    var att = (c.files || []).length ? '<small class="att">Attached: ' + c.files.map(function (f) {
+      return '<a href="' + esc(f.url || ('https://drive.google.com/file/d/' + f.id + '/view')) + '" target="_blank" rel="noopener">' + esc(f.name) + '</a>';
+    }).join(', ') + '</small>' : '';
+    var due = '';
+    if (c.due) due = !allDone && c.due < td ? ' ' + overTag('Overdue · ' + fmtDate(c.due, true)) : ' <span class="tag">' + (allDone ? 'Was due ' : 'Due ') + esc(fmtDate(c.due, true)) + '</span>';
+    return '<li class="' + (full ? 'is-done' : '') + '"><div class="chk-main"><b>' + esc(c.text) + due + '</b><small>' + esc(bits.join(' · ')) + '</small>' + att + '</div>' +
+      '<div class="chk-ticks">' + shown.map(function (p) {
+        return '<label class="tick"><input type="checkbox" data-change="chk-tick" data-id="' + esc(c.id) + '" data-who="' + esc(p) + '"' + (isDone(p) ? ' checked' : '') +
+          ' aria-label="' + esc(c.text) + ' – done by ' + esc(p) + '"><span aria-hidden="true">' + esc(p) + '</span></label>';
+      }).join('') +
+      (shown.length > 1 ? '<button type="button" class="btn small" data-action="chk-all" data-id="' + esc(c.id) + '">' + (full ? 'Clear all' : 'All done') + '</button>' : '') +
+      (t.folder && t.folder.id ? '<button type="button" class="btn icon" data-action="doc-attach" data-id="' + esc(c.id) + '" aria-label="Attach a file to “' + esc(c.text) + '”" title="Attach a file (saved in the trip’s Drive folder)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L14 7"/></svg></button>' : '') +
+      '<button type="button" class="btn icon" data-action="chk-edit" data-id="' + esc(c.id) + '" aria-label="Edit “' + esc(c.text) + '”"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4"/></svg></button></div></li>';
+  }
+  function viewChk() {
+    var t = trip(), td = today(), s = Core.chkSummary(data, t.id, td);
+    var out = '<div class="stack">' + tripHead(t, Core.summary(data, t.id, td));
+    if (!hasNames(t)) out += '<p class="notice">Add traveller names (Edit trip → Traveller names) to assign items to each person. Until then everything is under “Me”. <button type="button" class="btn small" data-action="trip-edit">Edit trip</button></p>';
+    out += docsCard(t);
+    if (!s.items) {
+      return out + '<div class="card empty"><h2>No checklist yet</h2><p>Track passports, visas, bookings and packing. Give each item to everyone or to specific people – each person ticks their own.</p>' +
+        '<div class="actions" style="justify-content:center"><button type="button" class="btn sea" data-action="chk-starter">Add starter checklist</button><button type="button" class="btn" data-action="chk-new">Add an item</button></div></div></div>';
+    }
+    var known = s.persons.filter(function (r) { return r.total || !r.extra; }).map(function (r) { return r.name; });
+    if (ui.chkWho && known.indexOf(ui.chkWho) < 0) ui.chkWho = '';
+    var groups = s.groups.map(function (g) { return g.name; });
+    if (ui.chkGrp && groups.indexOf(ui.chkGrp) < 0) ui.chkGrp = '';
+    out += chkDashboard(s);
+    out += '<div class="filters" style="margin-bottom:0"><label class="sr" for="chk-who">Person</label><select id="chk-who" data-change="chk-who"><option value="">All people</option>' +
+      known.map(function (n) { return '<option value="' + esc(n) + '"' + (ui.chkWho === n ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select>' +
+      '<label class="sr" for="chk-grp">Section</label><select id="chk-grp" data-change="chk-grp"><option value="">All sections</option>' +
+      groups.map(function (g) { return '<option value="' + esc(g) + '"' + (ui.chkGrp === g ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('') + '</select>' +
+      '<div class="seg" role="radiogroup" aria-label="Show">' + [['all', 'All'], ['open', 'To do'], ['done', 'Done']].map(function (o) {
+        return '<label><input type="radio" name="chk-show" data-change="chk-show" value="' + o[0] + '"' + (ui.chkShow === o[0] ? ' checked' : '') + '><span>' + o[1] + '</span></label>';
+      }).join('') + '</div>' +
+      '<button type="button" class="btn sea" data-action="chk-new">Add item</button></div>';
+    var shownAny = false, items = Core.tripChk(data, t.id);
+    s.groups.forEach(function (g) {
+      if (ui.chkGrp && ui.chkGrp !== g.name) return;
+      var rows = items.filter(function (c) { return (c.grp || 'Other') === g.name; }).map(function (c) { return chkRow(c, t, s.index, td); }).join('');
+      if (!rows) return;
+      shownAny = true;
+      out += '<section class="card chk-group" aria-label="' + esc(g.name) + '"><header><h3>' + esc(g.name) + '</h3><span class="small muted num">' + g.done + ' / ' + g.total + '</span>' +
+        '<button type="button" class="btn small" data-action="chk-new" data-grp="' + esc(g.name) + '" aria-label="Add an item to ' + esc(g.name) + '">＋ Add</button></header><ul class="chk-list">' + rows + '</ul></section>';
+    });
+    if (!shownAny) out += '<div class="card empty"><h2>Nothing to show</h2><p>No items match these filters' + (ui.chkShow === 'open' ? ' – everything here is done' : '') + '.</p></div>';
+    out += '<div class="actions"><button type="button" class="btn" data-action="chk-starter">Add starter items</button><span class="small muted">Adds a standard list; items you already have are skipped.</span></div>';
+    return out + '</div>';
+  }
+  function chkForm(c, preset) {
+    var t = trip(), people = Core.chkPeople(t), isNew = !c;
+    c = c || { text: '', grp: (preset && preset.grp) || ui.chkLastGrp || 'Documents', who: ui.chkWho ? [ui.chkWho] : [], due: '', note: '' };
+    (c.who || []).forEach(function (p) { if (people.indexOf(p) < 0) people.push(p); });
+    var some = (c.who || []).length > 0;
+    openMenu('<form id="chk-form" novalidate><h2>' + (isNew ? 'New checklist item' : 'Edit checklist item') + '</h2>' +
+      '<label class="field"><span>Item</span><input id="cf-text" type="text" required autocomplete="off" value="' + esc(c.text) + '" placeholder="e.g. Passport, visa, travel insurance"></label>' +
+      '<div class="row2"><label class="field grow"><span>Section</span><input id="cf-grp" type="text" list="chk-grp-list" autocomplete="off" value="' + esc(c.grp) + '"></label>' +
+      '<label class="field grow"><span>Due date (optional)</span><input id="cf-due" type="date" value="' + esc(c.due) + '"></label></div>' +
+      '<datalist id="chk-grp-list">' + Core.chkGroups(data, t.id).map(function (g) { return '<option value="' + esc(g) + '">'; }).join('') + '</datalist>' +
+      '<div class="field"><span id="cf-mode-l">Who has to do it</span><div class="seg" role="radiogroup" aria-labelledby="cf-mode-l">' +
+      '<label><input type="radio" name="cf-mode" value="all"' + (some ? '' : ' checked') + '><span>All travellers</span></label>' +
+      '<label><input type="radio" name="cf-mode" value="some"' + (some ? ' checked' : '') + '><span>Specific people</span></label></div></div>' +
+      '<fieldset id="cf-people" class="people-pick"' + (some ? '' : ' hidden') + '><legend class="sr">People</legend>' + people.map(function (p) {
+        return '<label class="check"><input type="checkbox" name="cf-who" value="' + esc(p) + '"' + ((c.who || []).indexOf(p) >= 0 ? ' checked' : '') + '><span>' + esc(p) + '</span></label>';
+      }).join('') + '</fieldset>' +
+      '<p class="small muted" style="margin:-4px 0 12px">“All travellers” follows the trip’s traveller names' + (hasNames(t) ? ' (' + esc(Core.chkPeople(t).join(', ')) + ')' : ' – none set yet, so it shows as “Me”') + ', including people added later. Each person ticks the item for themselves.</p>' +
+      '<label class="field"><span>Note</span><input id="cf-note" type="text" autocomplete="off" value="' + esc(c.note) + '" placeholder="Optional"></label>' +
+      ((c.files || []).length ? '<div class="field"><span>Attached files</span><ul class="att-list">' + c.files.map(function (f) {
+        return '<li><a href="' + esc(f.url || ('https://drive.google.com/file/d/' + f.id + '/view')) + '" target="_blank" rel="noopener">' + esc(f.name) + '</a>' +
+          '<button type="button" class="btn small" data-action="chk-unattach" data-id="' + esc(c.id) + '" data-file="' + esc(f.id) + '">Unlink</button></li>';
+      }).join('') + '</ul><small class="hint">Unlink only removes it from this item – the file stays in the Drive folder.</small></div>' : '') +
+      '<p id="cf-error" class="error" role="alert" hidden></p>' +
+      '<div class="dialog-actions">' + (isNew ? '' : '<button type="button" class="btn danger-text" data-action="chk-del" data-id="' + esc(c.id) + '">Delete</button>') +
+      '<span class="spacer"></span><button type="button" class="btn" data-action="close-dialog">Cancel</button>' +
+      (isNew ? '<button type="button" class="btn" data-action="chk-save-more">Save + another</button>' : '') +
+      '<button type="submit" class="btn primary" data-id="' + esc(c.id || '') + '">Save</button></div></form>');
+  }
+  function saveChk(id, another) {
+    var t = trip(), err = function (m) { $('cf-error').textContent = m; $('cf-error').hidden = false; };
+    var text = $('cf-text').value.trim(), grp = $('cf-grp').value.trim() || 'Other', due = $('cf-due').value, note = $('cf-note').value.trim();
+    var mode = (document.querySelector('input[name=cf-mode]:checked') || {}).value || 'all';
+    var who = mode === 'some' ? Array.prototype.map.call(document.querySelectorAll('input[name=cf-who]:checked'), function (x) { return x.value; }) : [];
+    if (!text) { $('cf-text').focus(); return err('Write what needs to be done.'); }
+    if (mode === 'some' && !who.length) return err('Pick at least one person, or choose “All travellers”.');
+    if (id) {
+      var c = Core.byId(data.chk, id); if (!c) return;
+      c.text = text; c.grp = grp; c.who = who; c.due = Core.isIso(due) ? due : ''; c.note = note; touch(c);
+    } else Core.addChkItem(data, t.id, { text: text, grp: grp, who: who, due: due, note: note }, now());
+    ui.chkLastGrp = grp; saveUi();
+    commit(false);
+    if (another) { chkForm(null, { grp: grp }); $('cf-text').focus(); pendingRender = true; toast('Saved – add the next one'); return; }
+    closeMenu(); render(); toast(id ? 'Item saved' : 'Item added');
+  }
+
   /* ───────────── 5. reports ───────────── */
   function viewReports() {
     var t = trip(), c = t.cur, s = Core.summary(data, t.id, today());
@@ -425,7 +572,9 @@
   function syncSettings() {
     var ready = driveReady(), tgt = driveTarget();
     var state = { local: 'Not set up', offline: 'Offline – changes are kept and sent later', signin: 'Sign-in needed', syncing: 'Syncing…', ok: 'Synced', error: 'Problem: ' + syncMsg }[syncState];
-    return '<section class="card"><h2>Google Drive sync</h2>' +
+    var folderToggle = '<label class="check" style="margin-top:8px"><input type="checkbox" data-change="set-folders"' + (data.settings.tripFolders === 0 ? '' : ' checked') + '><span>Make a Drive folder for each new trip, for tickets, visas and forms</span></label>' +
+      '<p class="small muted">Trip folders go inside ' + (driveTarget() && driveTarget().root ? 'My Drive' : 'the Drive folder from config.js') + ', named like “Japan in spring (2026-03-01)”.</p>';
+    return '<section class="card"><h2>Google Drive sync</h2>' + folderToggle +
       (ready ? '<dl class="kv"><dt>Status</dt><dd>' + esc(state) + '</dd>' +
         (meta.email ? '<dt>Account</dt><dd>' + esc(meta.email) + '</dd>' : '') +
         '<dt>File</dt><dd>' + esc(fileName()) + (tgt && tgt.root ? ' (in My Drive)' : ' (in the folder from config.js)') + '</dd>' +
@@ -492,17 +641,21 @@
     var t;
     if (id) {
       t = Core.getTrip(data, id);
+      var oldP = (t.people || []).slice();       // a renamed traveller keeps their checklist ticks
+      if (oldP.length === f.people.length) oldP.forEach(function (p, i) { if (p && f.people[i] && p !== f.people[i]) Core.renameChkPerson(data, t.id, p, f.people[i], now()); });
       Object.keys(f).forEach(function (k) { t[k] = f[k]; });
       if (!f.tcur) t.rate = 0;
       touch(t);
     } else {
+      f.wantFolder = data.settings.tripFolders === 0 ? 0 : 1;
       t = Core.newTrip(data, f, now());
       ui.tripId = t.id; saveUi();
     }
     closeMenu();
     commit(false);
     if (!id) location.hash = '#plan'; else render();
-    toast(id ? 'Trip saved' : 'Trip created with ' + Core.DEFAULT_CATS.length + ' categories');
+    toast(id ? 'Trip saved' : 'Trip created with ' + Core.DEFAULT_CATS.length + ' categories' + (t.wantFolder ? (driveCanUse() ? ' – making its Drive folder' : ' – its Drive folder is made at the next sync') : ''));
+    ensureTripFolders();       // new trip: make its folder; renamed trip: rename its folder
   }
   function tripMenu() {
     var t = trip();
@@ -911,8 +1064,175 @@
     }).then(function () {
       syncing = false; saveMeta();
       if (syncAgain) { syncAgain = false; scheduleSync(1500); }
+      else if (syncState === 'ok') ensureTripFolders();
     });
   }
+  /* ───────────── trip folders and documents in Drive ─────────────
+     Each trip can have its own folder inside the app's Drive folder (or My Drive). The folder is tagged
+     with appProperties.tripBudgetTrip = trip id, so a second device finds it instead of making another. */
+  var FOLDER_MIME = 'application/vnd.google-apps.folder', DOC_FIELDS = 'id,name,mimeType,size,modifiedTime,webViewLink';
+  var docs = {}, folderBusy = false;                         // docs: tripId → { files, at, loading, error }
+  function folderUrl(id) { return 'https://drive.google.com/drive/folders/' + id; }
+  function driveCanUse() { return driveReady() && meta.connected && !!getToken() && navigator.onLine; }
+  function qv(v) { return String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
+  function jsonApi(url, method, body) {
+    return api(url, { method: method, headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+  }
+  function parentFolder() {
+    var tg = driveTarget();
+    if (tg.folder) return Promise.resolve(tg.folder);
+    if (tg.file) {                                            // config points at the data file: use the folder it sits in
+      if (meta.parentId) return Promise.resolve(meta.parentId);
+      return api(DRIVE + '/' + tg.file + '?fields=parents&supportsAllDrives=true').then(function (r) { return r.json(); })
+        .then(function (j) { meta.parentId = (j.parents || [])[0] || null; saveMeta(); return meta.parentId; });
+    }
+    return Promise.resolve(null);                             // drive.file mode: My Drive
+  }
+  function findTripFolder(t) {
+    var q = "mimeType = '" + FOLDER_MIME + "' and trashed = false and appProperties has { key='tripBudgetTrip' and value='" + qv(t.id) + "' }";
+    return api(DRIVE + '?q=' + encodeURIComponent(q) + '&fields=' + encodeURIComponent('files(id,name)') + '&supportsAllDrives=true&includeItemsFromAllDrives=true')
+      .then(function (r) { return r.json(); }).then(function (j) { return (j.files || [])[0] || null; });
+  }
+  function createTripFolder(t, parent) {
+    var body = { name: Core.tripFolderName(t), mimeType: FOLDER_MIME, appProperties: { tripBudgetTrip: t.id } };
+    if (parent) body.parents = [parent];
+    return jsonApi(DRIVE + '?fields=id,name&supportsAllDrives=true', 'POST', body);
+  }
+  /* Makes missing trip folders and renames folders whose trip was renamed. Runs after each good sync. */
+  function ensureTripFolders() {
+    if (folderBusy || !driveCanUse()) return Promise.resolve(0);
+    var need = Core.tripsNeedingFolder(data), ren = Core.tripsToRename(data).map(function (t) { return t.id; }), changed = 0;
+    if (!need.length && !ren.length) return Promise.resolve(0);
+    folderBusy = true;
+    var chain = Promise.resolve();
+    if (need.length) chain = parentFolder().then(function (parent) {
+      return need.reduce(function (p, t) {
+        return p.then(function () {
+          return findTripFolder(t).then(function (f) { return f || createTripFolder(t, parent); }).then(function (f) {
+            var cur = Core.getTrip(data, t.id); if (!cur) return;
+            cur.folder = { id: f.id, name: f.name }; delete cur.wantFolder; touch(cur); changed++;
+            if (f.name !== Core.tripFolderName(cur) && ren.indexOf(cur.id) < 0) ren.push(cur.id);
+          });
+        });
+      }, Promise.resolve());
+    });
+    return chain.then(function () {
+      return ren.reduce(function (p, id) {
+        return p.then(function () {
+          var t = Core.getTrip(data, id); if (!t || !t.folder) return;
+          var name = Core.tripFolderName(t);
+          return jsonApi(DRIVE + '/' + t.folder.id + '?fields=id,name&supportsAllDrives=true', 'PATCH', { name: name }).then(function () {
+            var cur = Core.getTrip(data, id); if (!cur || !cur.folder) return;
+            cur.folder = { id: cur.folder.id, name: name }; touch(cur); changed++;
+          }).catch(function (e) { if (e.status !== 404) throw e; });
+        });
+      }, Promise.resolve());
+    }).catch(function (e) {
+      if (e.status === 401) { localStorage.removeItem(K.token); setSync('signin'); }
+      else toast('Could not set up the trip folder in Drive: ' + e.message);
+    }).then(function () {
+      folderBusy = false;
+      if (changed) { commit(false); requestRender(); }
+      return changed;
+    });
+  }
+  function loadDocs(t, force) {
+    if (!t || !t.folder || !t.folder.id || !driveCanUse()) return;
+    var d = docs[t.id];
+    if (d && (d.loading || (!force && Date.now() - d.at < 60000))) return;
+    docs[t.id] = { files: (d && d.files) || [], at: (d && d.at) || 0, loading: true, error: '' };
+    var q = "'" + qv(t.folder.id) + "' in parents and trashed = false";
+    api(DRIVE + '?q=' + encodeURIComponent(q) + '&fields=' + encodeURIComponent('files(' + DOC_FIELDS + ')') + '&orderBy=name&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true')
+      .then(function (r) { return r.json(); })
+      .then(function (j) { docs[t.id] = { files: j.files || [], at: Date.now(), loading: false, error: '' }; })
+      .catch(function (e) { docs[t.id] = { files: [], at: Date.now(), loading: false, error: e.status === 404 ? 'gone' : e.message }; })
+      .then(function () { if (route === 'chk') requestRender(); });
+  }
+  function uploadOne(folderId, file) {
+    var metaBody = { name: file.name, parents: [folderId] }, type = file.type || 'application/octet-stream';
+    if (file.size <= 4.5 * 1024 * 1024) {                    // small files: one request
+      var b = 'trip' + Core.newId();
+      var body = new Blob(['--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(metaBody) +
+        '\r\n--' + b + '\r\nContent-Type: ' + type + '\r\n\r\n', file, '\r\n--' + b + '--']);
+      return api(UPLOAD + '?uploadType=multipart&supportsAllDrives=true&fields=' + DOC_FIELDS, { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body: body })
+        .then(function (r) { return r.json(); });
+    }
+    return api(UPLOAD + '?uploadType=resumable&supportsAllDrives=true&fields=' + DOC_FIELDS, {      // large files: resumable upload
+      method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': type }, body: JSON.stringify(metaBody)
+    }).then(function (r) {
+      var loc = r.headers.get('Location'); if (!loc) throw new Error('Drive did not accept the upload');
+      return fetch(loc, { method: 'PUT', headers: { 'Content-Type': type }, body: file });
+    }).then(function (r) { if (!r.ok) throw new Error('upload failed (' + r.status + ')'); return r.json(); });
+  }
+  function uploadDocs(files, itemId) {
+    var t = trip();
+    if (!t.folder || !t.folder.id) { toast('This trip has no Drive folder yet'); return; }
+    if (!driveCanUse()) { toast('Connect to Google Drive and go online to upload'); return; }
+    var folderId = t.folder.id, done = [], i = 0;
+    var next = function () {
+      if (i >= files.length) return Promise.resolve();
+      var f = files[i++];
+      toast('Uploading ' + (files.length > 1 ? i + ' of ' + files.length + ': ' : '') + f.name + '…');
+      return uploadOne(folderId, f).then(function (res) { done.push(res); return next(); });
+    };
+    next().catch(function (e) {
+      if (e.status === 401) { localStorage.removeItem(K.token); setSync('signin'); }
+      toast('Upload stopped: ' + e.message + (done.length ? ' (' + done.length + ' file(s) uploaded)' : ''));
+    }).then(function () {
+      if (!done.length) return;
+      var c = itemId && Core.byId(data.chk, itemId);
+      if (c) {
+        c.files = (c.files || []).concat(done.map(function (r) { return { id: r.id, name: r.name, url: r.webViewLink || '' }; }));
+        touch(c); commit(false);
+      }
+      docs[t.id] = docs[t.id] || { files: [] };
+      docs[t.id].files = docs[t.id].files.concat(done).sort(function (a, b) { return a.name.localeCompare(b.name); });
+      docs[t.id].at = Date.now();
+      requestRender();
+      toast((done.length === 1 ? '“' + done[0].name + '” saved' : done.length + ' files saved') + ' in the trip’s Drive folder' + (c ? ' and attached to “' + c.text + '”' : ''));
+    });
+  }
+  function fileSize(n) {
+    n = +n || 0;
+    return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n ? n + ' B' : '';
+  }
+  function extOf(f) {
+    var m = /\.([A-Za-z0-9]{1,5})$/.exec(f.name || ''), e = m ? m[1].toLowerCase() : '';
+    if ((f.mimeType || '').indexOf('image/') === 0) return { t: e || 'img', c: 'img' };
+    if (f.mimeType === 'application/pdf' || e === 'pdf') return { t: 'pdf', c: 'pdf' };
+    if (f.mimeType === FOLDER_MIME) return { t: 'dir', c: '' };
+    return { t: e || 'file', c: '' };
+  }
+  /* The Documents card on the Checklist screen. */
+  function docsCard(t) {
+    var head = '<section class="card docs"><div class="section-head"><h2>Documents</h2>';
+    if (!driveReady()) return head + '</div><p class="small muted">Set up Google Drive sync (see Settings and the README) and each trip gets its own Drive folder for flight tickets, visas, forms and hotel vouchers.</p></section>';
+    if (!meta.connected || !getToken()) return head + '</div><p class="small muted" style="margin-bottom:10px">Connect Google Drive to see and add this trip’s documents.</p><button type="button" class="btn sea" data-action="connect">Connect Google Drive</button></section>';
+    if (!t.folder || !t.folder.id) {
+      if (t.wantFolder) return head + '</div><p class="small muted">' + (navigator.onLine ? 'Making the trip’s Drive folder…' : 'The trip’s Drive folder is made when you are back online.') + '</p></section>';
+      return head + '</div><p class="small muted" style="margin-bottom:10px">Keep flight tickets, visas, forms and vouchers in a Drive folder for this trip.</p><button type="button" class="btn sea" data-action="doc-mkfolder">Create Drive folder</button></section>';
+    }
+    loadDocs(t, false);
+    var d = docs[t.id] || { files: [], loading: true }, online = driveCanUse();
+    var used = Object.create(null);
+    Core.tripChk(data, t.id).forEach(function (c) { (c.files || []).forEach(function (f) { (used[f.id] = used[f.id] || []).push(c.text); }); });
+    var out = head.replace('<h2>Documents</h2>', '<h2>Documents <span class="small muted num">' + (d.loading && !d.files.length ? 'loading…' : d.files.length + (d.files.length === 1 ? ' file' : ' files')) + '</span></h2>') +
+      '<a class="btn small" href="' + esc(folderUrl(t.folder.id)) + '" target="_blank" rel="noopener">Open in Drive</a>' +
+      '<button type="button" class="btn small" data-action="doc-refresh" aria-label="Refresh the file list">Refresh</button>' +
+      '<button type="button" class="btn small sea" data-action="doc-upload"' + (online ? '' : ' disabled') + '>Upload files</button></div>';
+    if (d.error === 'gone') return out + '<p class="notice over">The trip’s Drive folder was not found – it may have been deleted or moved to the bin. <button type="button" class="btn small" data-action="doc-mkfolder">Make a new folder</button></p></section>';
+    if (d.error) out += '<p class="notice over">Could not list the folder: ' + esc(d.error) + '</p>';
+    out += '<p class="small muted">Folder “' + esc(t.folder.name || '') + '” in Drive. Files you put there yourself show up here too. Use the paperclip on a checklist item to attach a file to it.</p>';
+    if (d.files.length) out += '<ul class="doc-list">' + d.files.map(function (f) {
+      var x = extOf(f), when = f.modifiedTime ? fmtDate(f.modifiedTime.slice(0, 10), false, true) : '';
+      return '<li><span class="doc-ext ' + x.c + '" aria-hidden="true">' + esc(x.t.slice(0, 4)) + '</span><span><a href="' + esc(f.webViewLink || ('https://drive.google.com/file/d/' + f.id + '/view')) + '" target="_blank" rel="noopener">' + esc(f.name) + '</a>' +
+        '<small>' + esc([fileSize(f.size), when, used[f.id] ? 'for ' + used[f.id].join(', ') : ''].filter(Boolean).join(' · ')) + '</small></span></li>';
+    }).join('') + '</ul>';
+    else if (!d.loading) out += '<p class="small muted" style="margin-top:8px">No files yet. Upload PDFs or photos of tickets, visas and forms.</p>';
+    if (!online) out += '<p class="small muted" style="margin-top:8px">Offline – uploads are available when you are back online.</p>';
+    return out + '</section>';
+  }
+
   function syncChip() {
     if (syncState === 'signin') { signIn(false); return; }
     if (syncState === 'error') { toast(syncMsg || 'Sync problem'); scheduleSync(0); return; }
@@ -941,7 +1261,7 @@
     'trip-arch': function () { var t = trip(); t.arch = t.arch ? 0 : 1; touch(t); closeMenu(); commit(false); if (t.arch) { ui.tripId = null; location.hash = '#trips'; } render(); toast(t.arch ? 'Trip archived' : 'Trip restored'); },
     'trip-del': function () {
       var t = trip(), n = Core.tripExp(data, t.id).length;
-      if (!confirm('Delete “' + t.name + '” and its plan' + (n ? ' and ' + n + ' expense(s)' : '') + '?\n\nThis also removes it from your other devices after they sync.')) return;
+      if (!confirm('Delete “' + t.name + '” and its plan' + (n ? ' and ' + n + ' expense(s)' : '') + '?\n\nThis also removes it from your other devices after they sync.' + (t.folder ? '\n\nIts Drive folder and the documents in it are NOT deleted.' : ''))) return;
       Core.deleteTrip(data, t.id, now()); ui.tripId = null; saveUi(); closeMenu(); commit(false); location.hash = '#trips'; render(); toast('Trip deleted');
     },
     'set-status': function (el) { var t = trip(); t.status = el.dataset.s; touch(t); commit(); },
@@ -978,9 +1298,41 @@
       location.hash = ''; location.reload();
     },
     'connect': function () { signIn(false); },
-    'disconnect': function () { localStorage.removeItem(K.token); meta.connected = false; meta.email = ''; meta.fileId = null; meta.sig = null; saveMeta(); setSync('signin'); render(); },
+    'disconnect': function () { docs = {}; localStorage.removeItem(K.token); meta.connected = false; meta.email = ''; meta.fileId = null; meta.sig = null; saveMeta(); setSync('signin'); render(); },
     'sync-now': function () { sync().then(function () { if (syncState === 'ok') toast('Synced with Drive'); }); },
-    'sync-chip': syncChip
+    'sync-chip': syncChip,
+    'doc-upload': function () { $('doc-file').dataset.item = ''; $('doc-file').value = ''; $('doc-file').click(); },
+    'doc-attach': function (el) {
+      if (!driveCanUse()) { toast(navigator.onLine ? 'Connect Google Drive first (Settings)' : 'You are offline – files can be added when you are back online'); return; }
+      $('doc-file').dataset.item = el.dataset.id; $('doc-file').value = ''; $('doc-file').click();
+    },
+    'doc-refresh': function () { var t = trip(); loadDocs(t, true); render(); },
+    'doc-mkfolder': function () {
+      var t = trip(); if (t.folder && t.folder.id) delete t.folder;
+      t.wantFolder = 1; touch(t); commit(false); docs[t.id] = null; render();
+      if (!driveCanUse()) toast('The folder is made the next time this device syncs with Drive'); else ensureTripFolders();
+    },
+    'chk-unattach': function (el) {
+      var c = Core.byId(data.chk, el.dataset.id); if (!c) return;
+      c.files = (c.files || []).filter(function (f) { return f.id !== el.dataset.file; }); touch(c); commit(false); pendingRender = true;
+      chkForm(c); toast('Unlinked – the file is still in the Drive folder');
+    },
+    'chk-new': function (el) { chkForm(null, { grp: el.dataset.grp }); },
+    'chk-edit': function (el) { chkForm(Core.byId(data.chk, el.dataset.id)); },
+    'chk-save-more': function () { saveChk(null, true); },
+    'chk-del': function (el) {
+      var c = Core.byId(data.chk, el.dataset.id); if (!c || !confirm('Delete “' + c.text + '” from the checklist?')) return;
+      c.del = 1; touch(c); closeMenu(); commit(); toast('Item deleted');
+    },
+    'chk-starter': function () { var n = Core.addStarterChecklist(data, trip().id, now()); commit(); toast(n ? 'Added ' + n + ' starter item' + (n === 1 ? '' : 's') : 'You already have all the starter items'); },
+    'chk-who': function (el) { ui.chkWho = el.dataset.who || ''; saveUi(); render(); var f = $('chk-who'); if (f) f.scrollIntoView({ block: 'center' }); },
+    'chk-all': function (el) {
+      var t = trip(), c = Core.byId(data.chk, el.dataset.id); if (!c) return;
+      var who = ui.chkWho ? [ui.chkWho] : Core.chkAssignees(c, t), idx = Core.chkIndex(data, t.id), n = now();
+      var full = who.every(function (p) { return Core.chkIsDone(idx, c.id, p); });
+      who.forEach(function (p) { Core.setChkDone(data, t.id, c.id, p, !full, n); });
+      commit(); var b = document.querySelector('[data-action="chk-all"][data-id="' + c.id + '"]'); if (b) b.focus();
+    }
   };
   function lineSet(el, fn) {
     var l = Core.byId(data.lines, el.dataset.id); if (!l) return;
@@ -1027,7 +1379,17 @@
       var v = Core.parseAmount(el.value); if (!(v > 0)) { el.classList.add('bad'); toast('The rate should be a positive number'); return; }
       el.classList.remove('bad'); tripSet(function (t) { t.rate = v; }); toast('Rate saved – existing expenses keep their own rate');
     },
-    'ap-date': function (el) { if (Core.isIso(el.value)) applyDialog(el.value); }
+    'ap-date': function (el) { if (Core.isIso(el.value)) applyDialog(el.value); },
+    'set-folders': function (el) { data.settings.tripFolders = el.checked ? 1 : 0; touch(data.settings); commit(false); toast(el.checked ? 'New trips get a Drive folder' : 'New trips will not get a Drive folder'); },
+    'chk-tick': function (el) {
+      var t = trip(), id = el.dataset.id, who = el.dataset.who;
+      Core.setChkDone(data, t.id, id, who, el.checked, now()); commit(false); render();
+      var again = document.querySelector('[data-change="chk-tick"][data-id="' + id + '"][data-who="' + (window.CSS && CSS.escape ? CSS.escape(who) : who) + '"]');
+      if (again) again.focus();
+    },
+    'chk-who': function (el) { ui.chkWho = el.value; saveUi(); render(); $('chk-who').focus(); },
+    'chk-grp': function (el) { ui.chkGrp = el.value; saveUi(); render(); $('chk-grp').focus(); },
+    'chk-show': function (el) { ui.chkShow = el.value; saveUi(); render(); var r = document.querySelector('input[name=chk-show]:checked'); if (r) r.focus(); }
   };
 
   document.addEventListener('click', function (e) {
@@ -1040,6 +1402,11 @@
     if (el.id === 'exp-cur') { $('exp-rate').value = el.value === trip().tcur ? trip().rate || '' : ''; expHints(); }
     if (el.id === 'json-file' && el.files[0]) restoreJson(el.files[0]);
     if (el.id === 'excel-file' && el.files[0]) readExcel(el.files[0]);
+    if (el.id === 'doc-file' && el.files.length) uploadDocs(Array.prototype.slice.call(el.files), el.dataset.item || '');
+    if (el.name === 'cf-mode') {
+      $('cf-people').hidden = el.value !== 'some';
+      if (el.value === 'some' && !document.querySelector('input[name=cf-who]:checked')) { var first = document.querySelector('input[name=cf-who]'); if (first) first.checked = true; }
+    }
   });
   document.addEventListener('input', function (e) {
     var el = e.target;
@@ -1054,6 +1421,7 @@
     if (f.id === 'exp-form') { e.preventDefault(); saveExp(false); }
     if (f.id === 'trip-form') { e.preventDefault(); saveTripForm((f.querySelector('[type=submit]') || {}).dataset.id || null); }
     if (f.id === 'rec-form') { e.preventDefault(); saveRec((f.querySelector('[type=submit]') || {}).dataset.id || null); }
+    if (f.id === 'chk-form') { e.preventDefault(); saveChk((f.querySelector('[type=submit]') || {}).dataset.id || null, false); }
   });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter') return;

@@ -322,6 +322,54 @@ details.box > summary::after { content: "＋"; margin-left: auto; color: var(--m
 details.box[open] > summary::after { content: "−"; }
 details.box[open] { padding-bottom: 14px; }
 
+/* ── checklist ─────────────────────────────────────────── */
+.chk-group { padding: 14px 16px; }
+.chk-group header { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.chk-group header h3 { flex: 1; min-width: 0; }
+.chk-list { list-style: none; margin: 0; padding: 0; }
+.chk-list li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.chk-main { flex: 1 1 240px; min-width: 0; }
+.chk-main b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.chk-main b .tag { vertical-align: 2px; margin-left: 4px; }
+.chk-main small { display: block; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.chk-list li.is-done .chk-main b { text-decoration: line-through; text-decoration-thickness: 1.5px; color: var(--muted); }
+.chk-ticks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tick { position: relative; display: inline-flex; align-items: center; gap: 7px; min-height: var(--tap); min-width: var(--tap); padding: 4px 12px 4px 10px;
+  border: 1px solid var(--line); border-radius: 999px; font-size: .88rem; font-weight: 600; cursor: pointer; background: var(--surface); }
+.tick input { width: 20px; height: 20px; margin: 0; accent-color: var(--ok); }
+.tick:has(input:checked) { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.tick:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.linkbtn { border: 0; background: none; padding: 0; min-height: var(--tap); color: inherit; font: inherit; text-align: left; cursor: pointer;
+  text-decoration: underline dotted; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; }
+.people-pick { border: 0; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 0 18px; }
+.people-pick[hidden] { display: none; }
+.chk-alerts { list-style: none; margin: 0; padding: 0; }
+.chk-alerts li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); }
+.chk-alerts li:first-child { border-top: 0; }
+.filters .seg { flex: 0 1 auto; }
+.filters .seg span { min-width: 56px; }
+.share-row.prog { grid-template-columns: minmax(80px, 150px) minmax(40px, 1fr) auto; }
+@media (max-width: 520px) { .share-row.prog { grid-template-columns: minmax(0, 1fr) auto; } }
+@media (max-width: 420px) { #nav a { font-size: .62rem; } }
+
+/* ── trip documents (Drive folder) ─────────────────────── */
+.doc-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.doc-list li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); min-height: var(--tap); }
+.doc-list li > span { flex: 1; min-width: 0; }
+.doc-list li > .doc-ext { flex: none; }
+.docs .section-head h2 { flex: 1 1 100%; }
+.doc-list a, .att a { color: var(--sea); }
+.doc-list a { font-weight: 600; overflow-wrap: anywhere; }
+.doc-list small { display: block; color: var(--muted); font-size: .8rem; }
+.doc-ext { flex: none; width: 42px; text-align: center; font: 700 .7rem var(--round); padding: 6px 0; border-radius: 8px; background: var(--sunken); color: var(--muted); text-transform: uppercase; }
+.doc-ext.pdf { background: var(--over-bg); color: var(--over); }
+.doc-ext.img { background: var(--ok-bg); color: var(--ok); }
+.att { margin-top: 2px; }
+.att a { color: var(--sea); }
+.att-list { list-style: none; margin: 0; padding: 0; }
+.att-list li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 4px 0; }
+.att-list a { overflow-wrap: anywhere; }
+
 /* ── charts ────────────────────────────────────────────── */
 .chart { width: 100%; height: auto; display: block; overflow: visible; stroke: none; }
 .chart text, .chart rect { stroke: none; }

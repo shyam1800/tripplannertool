@@ -26,6 +26,8 @@ The app files contain no personal data, so they are safe to publish. Your data s
 - **Plan**: one or more budget lines per category. Each line is a total, per day, per person, or per person per day. For example, 3,000 per person per day becomes 3,000 × days × travellers, worked out from the trip dates. Lines can be in the home currency or the trip currency.
 - **Spending**: a quick-add form. The amount field accepts sums like `450+120`. The category and date default to the last ones you used, and the date falls back to today after 30 minutes. Each expense records the currency and the exact rate used, who paid, the payment mode, a note and a "prepaid / booked" flag. The list is grouped by day and can be filtered by category. You can also set up **standard daily expenses** (for example a metro pass) and use **Apply now**, which adds them for a date and never adds the same one twice.
 - **Overview**: planned, spent, remaining and % used. While a trip is *ongoing* it also shows a projection: prepaid items count once and the rest is scaled by days elapsed ÷ trip length. A category table shows Budget | Actual | Variance | % used. Over-budget items are always marked with text ("Over", a minus sign) as well as colour.
+- **Checklist** (new): a to-do list per trip – passports, visas, bookings, forex, packing. Each item belongs to a section and is assigned either to **all travellers** or to **specific people**; each person ticks it for themselves, and an item is complete once everyone assigned has ticked it. Optional due dates flag items as *Overdue* or *due soon*. The checklist **dashboard** shows overall % done, items complete, open tasks, overdue, progress **by person** (tap a name to filter) and **by section**. Filter the list by person, section and To do / Done. **Add starter checklist** adds 15 common items (never twice). The Overview screen has a small checklist card too. Duplicating a trip copies the checklist items but not the ticks. Renaming a traveller in *Edit trip* keeps their ticks.
+- **Trip folder and documents in Drive** (new): when you create a trip, the app makes a folder for it in Drive, inside your Trip Budget folder, named like `Japan in spring (2026-03-01)`. The **Documents** card at the top of the Checklist screen lists the files in that folder and has **Upload files** (PDFs, photos, anything; several at once) and **Open in Drive**. The paperclip on a checklist item uploads a file into the folder and attaches it to that item, so "Visa" links straight to the visa PDF. Files you drop into the folder from Drive itself show up too. Renaming a trip renames its folder. Older trips get a **Create Drive folder** button. Deleting a trip never deletes its folder or documents. Turn the automatic folder off under Settings → Google Drive sync. The sample trip never gets a folder.
 - **Reports**: spending per day, each category's share, cumulative actual against the plan, and a per-person split (equal or custom weights) with who owes whom.
 - **Settings**: Drive sync, currencies and rates, Excel template/export/import, JSON backup and restore, a **sample trip** (all figures made up), and erasing this device's copy.
 
@@ -109,16 +111,29 @@ variant is written but has not been tested against real Google; see "What was ve
 - **Import from Excel…**: shows a summary first (new, updated, deleted, unchanged, problems) and lets you add unknown categories. Rows without an ID get an ID built from their content, so importing the same file twice never creates duplicates. To delete an expense, type `yes` in Delete on a row that has an ID.
 - Columns: Date, Category, Amount (sums allowed), Currency (empty means home currency), Rate (empty means the trip rate), Paid by, Mode, Note, Prepaid, ID, Delete.
 
-## 7. Ship an update
+## 7. Upgrading to the checklist and trip-folder version (no change to your Drive file)
+
+The checklist adds two new lists to the data, `chk` (items) and `chkd` (ticks, one record per item and person). Your existing `trip-budget-data.json` in Drive does **not** need to be replaced or edited: the new app reads the old file as it is and adds the two lists the first time it syncs. Upload the new app files (with `sw.js` at `trip-v3`) and open the app on every device so they all update. Trip folders work the same way: the folder ID and attachment links are new fields added to the same file. Existing trips do not get a folder automatically – use **Create Drive folder** on their Checklist screen. A device still on the old version ignores the checklist until it updates; it does not delete it from Drive for good, because the next sync from an updated device puts it back.
+
+`trip-budget-data-checklist-demo.json` (next to the zip) is an optional demo: **Settings → Restore backup…** merges it in as an extra "Sample trip – Bangkok" with a filled-in checklist. Delete that trip afterwards. Never upload it over your Drive file.
+
+### Trip folders: how they work
+
+- Folders need Drive sync to be set up and signed in. A trip created offline or before sign-in gets its folder at the next successful sync.
+- The folder is tagged with the trip's ID (a Drive *app property*), so if two devices try at the same time, the second one finds the first one's folder instead of making another.
+- Works with both scopes: with full `drive` scope the folders go inside the folder from `config.js`; with `drive.file` (empty folder link) they go in My Drive, and the app can see them because it created them. Files you add to the folder by hand are visible only with the full `drive` scope.
+- Uploads up to about 4.5 MB go in one request; bigger files use Drive's resumable upload. The documents themselves stay in Drive; only the folder ID and attachment links are stored in `trip-budget-data.json`.
+
+## 8. Ship an update
 
 1. Edit the files and upload them.
-2. In `sw.js`, change `VERSION` (for example `trip-v1` → `trip-v2`). Without this step, installed copies keep serving the old files.
+2. In `sw.js`, change `VERSION` (for example `trip-v3` → `trip-v4`). Without this step, installed copies keep serving the old files.
 3. The next time each device opens the app, it fetches the new files and shows "App updated – close and reopen it". Data is not affected.
 
 ## Tests
 
 ```sh
-node tests/core.test.js                      # 22 logic tests, no packages needed
+node tests/core.test.js                      # 29 logic tests, no packages needed
 pip install playwright && python -m playwright install chromium
 python tests/e2e_check.py                     # optional: screens + sync check, screenshots in tests/screens/
 ```

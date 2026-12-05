@@ -15,7 +15,7 @@
   two-currency handling with a manual rate stored on each expense, projections, per-person split
   and who-owes-whom, trip duplicate-as-template, archive, sample trip.
 
-## Schema (`schema: 1`, `kind: "trip-budget"`)
+## Schema (`schema: 2`, `kind: "trip-budget"`)
 ```
 settings { home: "INR", t }
 trips [ { id, name, dest, start, end, n (travellers), cur (home code), tcur (trip code or ""),
@@ -25,10 +25,17 @@ cats  [ { id, trip, name, o, t, del } ]
 lines [ { id, trip, cat, amt, basis total|day|person|pday, cur, note, t, del } ]
 exp   [ { id, trip, d, cat, a, cur, rate, by, mode, note, pre (0|1), rc (recurring id), t, del } ]
 rec   [ { id, trip, cat, a, cur, by, mode, note, t, del } ]
+trips[].folder = { id, name } (Drive folder for the trip's documents), trips[].wantFolder = 1 while it still has to be made
+chk[].files   = [ { id, name, url } ]  (Drive files attached to a checklist item)
+chk   [ { id, trip, text, grp (section), who [names] (empty = every traveller), due, note, o, t, del } ]   (schema 2)
+chkd  [ { id: hash(item|person), trip, item, who, done 0|1, t, del } ]                                     (schema 2)
 ```
 - Amounts are stored exactly as entered, in the currency entered. An expense keeps the rate used.
   Budget lines in the trip currency convert at the trip's current rate. Rounding happens only on display.
 - Every record carries `t` (ms). Deletions are tombstones (`del: 1`, new `t`), so deletions sync.
+
+- Checklist ticks are one record per item and person with a deterministic id, so two people ticking the
+  same item on two devices both survive a merge. Schema 1 files load unchanged (missing lists become empty).
 
 ## Merge rules
 For each collection: union by `id`; the copy with the larger `t` wins; on an exact tie the

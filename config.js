@@ -5,11 +5,11 @@
    ───────────────────────────────────────────────────────────────────────── */
 window.TRIP_CONFIG = {
   // PLACEHOLDER 1 — OAuth client ID from Google Cloud Console (type: Web application)
-  GOOGLE_CLIENT_ID: 'PASTE_YOUR_CLIENT_ID.apps.googleusercontent.com',
+  GOOGLE_CLIENT_ID: '1033492721313-54q0ifvktd2htmqviadecah6bf244klm.apps.googleusercontent.com',
 
   // PLACEHOLDER 2 — link to the Google Drive folder that should hold the data file.
   // (A link straight to an existing trip-budget-data.json file also works.)
-  GOOGLE_DRIVE_LINK: 'https://drive.google.com/drive/folders/PASTE_YOUR_FOLDER_ID',
+  GOOGLE_DRIVE_LINK: 'https://drive.google.com/drive/folders/1DYfvWcsT83xaKZQ0PWwyQg9jU4VYtptZ?usp=sharing',
 
   // Name of the data file kept in that folder.
   DATA_FILE_NAME: 'trip-budget-data.json',

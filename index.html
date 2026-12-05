@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trip Budget</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F1F0EC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14181C" media="(prefers-color-scheme: dark)">
+<meta name="description" content="Plan a trip budget, record spending as it happens and see budget against actual. Syncs through Google Drive.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Trip Budget">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#view">Skip to content</a>
+<div id="app">
+  <nav id="nav" aria-label="Sections">
+    <div class="brand" aria-hidden="true"><span class="brand-mark"></span><span class="brand-name">Trip Budget</span></div>
+    <a href="#trips" data-route="trips">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v12H3zM8 7V5h8v2"/></svg><span>Trips</span></a>
+    <a href="#dash" data-route="dash">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Overview</span></a>
+    <a href="#plan" data-route="plan">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h10v16H5V8zM9 4v4H5M9 13h6M9 16h4"/></svg><span>Plan</span></a>
+    <a href="#exp" data-route="exp">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg><span>Spending</span></a>
+    <a href="#reports" data-route="reports">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg><span>Reports</span></a>
+    <a href="#settings" data-route="settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span></a>
+    <button type="button" class="nav-add" data-action="add-exp">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add expense</span></button>
+  </nav>
+
+  <main id="main">
+    <header id="top">
+      <div class="titles">
+        <h1 id="title">Trips</h1>
+        <button type="button" id="trip-switch" class="linkish" data-action="goto-trips" hidden></button>
+      </div>
+      <button type="button" id="sync-chip" data-action="sync-chip" class="chip" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="sync-text">Saved on this device</span></button>
+    </header>
+    <div id="view" tabindex="-1"></div>
+  </main>
+
+  <button type="button" id="fab" data-action="add-exp" aria-label="Add expense" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+</div>
+
+<dialog id="exp-dialog" aria-labelledby="exp-title">
+  <form id="exp-form" method="dialog" novalidate>
+    <h2 id="exp-title">Add expense</h2>
+    <div class="row2">
+      <label class="field grow"><span>Amount</span>
+        <input id="exp-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0 — sums like 450+120 work" required>
+        <small id="exp-amount-hint" class="hint" aria-live="polite"></small></label>
+      <label class="field" id="exp-cur-wrap"><span>Currency</span><select id="exp-cur"></select></label>
+    </div>
+    <label class="field" id="exp-rate-wrap"><span id="exp-rate-label">Rate</span>
+      <input id="exp-rate" type="text" inputmode="decimal" autocomplete="off">
+      <small id="exp-rate-hint" class="hint" aria-live="polite"></small></label>
+    <div class="row2">
+      <label class="field grow"><span>Category</span><select id="exp-cat" required></select></label>
+      <label class="field grow"><span>Date</span><input id="exp-date" type="date" required></label>
+    </div>
+    <div class="row2">
+      <label class="field grow"><span>Paid by</span><input id="exp-by" type="text" list="people-list" autocomplete="off" placeholder="Optional"></label>
+      <label class="field grow"><span>Payment mode</span><input id="exp-mode" type="text" list="mode-list" autocomplete="off" placeholder="Cash, card…"></label>
+    </div>
+    <label class="field"><span>Note</span><input id="exp-note" type="text" autocomplete="off" placeholder="Optional"></label>
+    <label class="check"><input id="exp-pre" type="checkbox"><span>Prepaid / booked in advance</span></label>
+    <p id="exp-error" class="error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn danger-text" id="exp-delete" data-action="delete-exp" hidden>Delete</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" data-action="close-dialog">Cancel</button>
+      <button type="button" class="btn" id="exp-save-more" data-action="save-exp-more">Save + another</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="menu-dialog" aria-label="Details"><div id="menu-body"></div></dialog>
+<datalist id="people-list"></datalist>
+<datalist id="mode-list"><option value="Cash"><option value="Card"><option value="UPI"><option value="Forex card"><option value="Bank transfer"><option value="Wallet"></datalist>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="json-file" accept="application/json,.json" hidden>
+<input type="file" id="excel-file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
+
+<script src="config.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

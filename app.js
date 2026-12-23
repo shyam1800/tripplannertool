@@ -293,9 +293,9 @@
       var dayNo = t.start && g.d >= t.start && g.d <= t.end ? 'Day ' + (Core.daysBetween(t.start, g.d) + 1) + ' · ' : (t.start && g.d < t.start ? 'Before the trip · ' : t.end && g.d > t.end ? 'After the trip · ' : '');
       out += '<section class="day-group" aria-label="' + esc(fmtDate(g.d, true, true)) + '"><h3 class="day-head"><span>' + esc(dayNo + fmtDate(g.d, true, true)) + '</span><span class="num">' + money(g.sum, c) + '</span></h3><ul class="exp-list">' +
         g.items.map(function (e) {
-          var ec = e.cur || c, h = Core.expHome(e, t), bits = [e.by ? 'Paid by ' + e.by : '', e.mode, e.note].filter(Boolean).join(' · ');
+          var ec = e.cur || c, h = Core.expHome(e, t), bits = [e.by ? 'Paid by ' + e.by : '', Core.forKind(e, t) === 'some' ? forLabel(e, t) : '', e.mode, e.note].filter(Boolean).join(' · ');
           return '<li><button type="button" class="exp-row" data-action="edit-exp" data-id="' + esc(e.id) + '"><span class="what"><b>' + esc(catName[e.cat] || 'Uncategorised') +
-            (e.pre ? ' <span class="tag">Prepaid</span>' : '') + (e.rc ? ' <span class="tag">Standard</span>' : '') + '</b><small>' + esc(bits || 'No details') + '</small></span>' +
+            (e.pre ? ' <span class="tag">Prepaid</span>' : '') + (e.rc ? ' <span class="tag">Standard</span>' : '') + forTag(e, t) + '</b><small>' + esc(bits || 'No details') + '</small></span>' +
             '<span class="amt num">' + money(e.a, ec) + (ec !== c ? '<small>' + (h == null ? 'no rate' : '≈ ' + money(h, c) + ' @ ' + esc(nf.format(e.rate))) + '</small>' : '') + '</span></button></li>';
         }).join('') + '</ul></section>';
     });
@@ -306,7 +306,7 @@
     return '<details class="box"' + (ui.recOpen ? ' open' : '') + ' data-toggle="rec"><summary>Standard daily expenses' + (items.length ? ' (' + items.length + ')' : '') + '</summary>' +
       '<p class="small muted" style="margin-bottom:8px">Things that repeat every day, such as a metro pass or hotel breakfast. “Apply now” adds each one for the date you pick – never twice for the same day.</p>' +
       (items.length ? '<ul class="rec-list">' + items.map(function (r) {
-        return '<li><span><b>' + esc(catName[r.cat] || 'Uncategorised') + '</b> <span class="num">' + money(r.a, r.cur || t.cur) + '</span><br><span class="small muted">' + esc([r.note, r.by && 'Paid by ' + r.by, r.mode].filter(Boolean).join(' · ')) + '</span></span>' +
+        return '<li><span><b>' + esc(catName[r.cat] || 'Uncategorised') + '</b> <span class="num">' + money(r.a, r.cur || t.cur) + '</span><br><span class="small muted">' + esc([r.note, r.by && 'Paid by ' + r.by, forLabel(r, t), r.mode].filter(Boolean).join(' · ')) + '</span></span>' +
           '<button type="button" class="btn small" data-action="rec-edit" data-id="' + esc(r.id) + '">Edit</button></li>';
       }).join('') + '</ul>' : '') +
       '<div class="actions"><button type="button" class="btn small" data-action="rec-new">＋ Standard expense</button>' +
@@ -535,9 +535,14 @@
       }).join('') + '</div>';
     }
     if (!st.people.length) return out + '<p class="muted">No spending yet.</p></section>';
+    if (st.direct > 0.005) out += '<p class="small muted split-note">Shared spending <b class="num">' + money(st.shared, c) + '</b> is split by the shares below. ' +
+      '<b class="num">' + money(st.direct, c) + '</b> was spent for specific people: it is charged only to them, and spending for yourself is never split.</p>';
     out += '<div class="table-wrap"><table class="grid split"><thead><tr><th scope="col">Person</th><th scope="col">Paid</th><th scope="col">Share</th><th scope="col">Balance</th></tr></thead><tbody>' +
       st.people.map(function (p) {
-        return '<tr><th scope="row">' + esc(p.name) + '</th><td class="num">' + money(p.paid, c) + '</td><td class="num">' + money(p.share, c) + ' <span class="muted small wt">(' + pct(p.weight) + ')</span></td>' +
+        var parts = [];
+        if (p.direct > 0.005) parts.push('incl. ' + money(p.direct, c) + ' just for them');
+        return '<tr><th scope="row">' + esc(p.name) + '</th><td class="num">' + money(p.paid, c) + '</td><td class="num">' + money(p.share, c) + ' <span class="muted small wt">(' + pct(p.weight) + ')</span>' +
+          (parts.length ? '<span class="muted small sub">' + esc(parts.join(' ')) + '</span>' : '') + '</td>' +
           '<td class="num bal ' + (p.net < -0.005 ? 'neg' : p.net > 0.005 ? 'pos' : '') + '">' + (p.net < -0.005 ? 'owes ' + money(-p.net, c) : p.net > 0.005 ? 'gets back ' + money(p.net, c) : 'settled') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     out += st.transfers.length ? '<h3 style="margin-top:14px">Who owes whom</h3><ul class="transfers">' + st.transfers.map(function (x) {
@@ -710,6 +715,61 @@
     Core.tripExp(data, t.id).forEach(function (e) { if (e.by && names.indexOf(e.by) < 0) names.push(e.by); });
     $('people-list').innerHTML = names.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
   }
+  /* ───────────── "spent for whom" ───────────── */
+  function knownNames(t) {
+    var names = (t.people || []).map(function (p) { return String(p).trim(); }).filter(Boolean);
+    function add(n) { n = String(n || '').trim(); if (n && names.indexOf(n) < 0) names.push(n); }
+    Core.tripExp(data, t.id).forEach(function (e) { add(e.by); Core.expFor(e).forEach(add); });
+    Core.tripRec(data, t.id).forEach(function (r) { add(r.by); Core.expFor(r).forEach(add); });
+    return names;
+  }
+  function forLabel(e, t) {
+    var f = Core.expFor(e); if (!f.length) return '';
+    var k = Core.forKind(e, t);
+    return k === 'self' ? 'For ' + f[0] + ' only (not split)' : 'For ' + f.join(', ');
+  }
+  function forTag(e, t) {
+    var k = Core.forKind(e, t);
+    if (k === 'shared') return '';
+    return ' <span class="tag for-tag">' + (k === 'self' ? 'Personal' : k === 'other' ? 'For ' + esc(Core.expFor(e).join(', ')) : 'For ' + Core.expFor(e).length + ' people') + '</span>';
+  }
+  /* Renders the "Spent for" picker into box. prefix keeps two pickers apart (exp / rf). */
+  function forPicker(box, prefix, t, sel, payer) {
+    sel = Core.cleanNames(sel);
+    var names = knownNames(t), mode = !sel.length ? 'shared' : (sel.length === 1 && sel[0] === payer ? 'self' : 'some');
+    sel.forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });
+    box.innerHTML = '<span id="' + prefix + '-for-l" class="lbl">Spent for</span>' +
+      '<div class="seg" role="radiogroup" aria-labelledby="' + prefix + '-for-l">' +
+      [['shared', 'Everyone (split)'], ['self', 'Only the payer'], ['some', 'Specific people']].map(function (o) {
+        return '<label><input type="radio" name="' + prefix + '-for-mode" data-for="' + prefix + '" value="' + o[0] + '"' + (o[0] === mode ? ' checked' : '') + '><span>' + o[1] + '</span></label>';
+      }).join('') + '</div>' +
+      '<fieldset id="' + prefix + '-for-people" class="people-pick"' + (mode === 'some' ? '' : ' hidden') + '><legend class="sr">Spent for these people</legend>' +
+      names.map(function (n) {
+        return '<label class="check"><input type="checkbox" name="' + prefix + '-for-who" data-for="' + prefix + '" value="' + esc(n) + '"' + (mode === 'some' && sel.indexOf(n) >= 0 ? ' checked' : '') + '><span>' + esc(n) + '</span></label>';
+      }).join('') +
+      '<label class="field for-other"><span>Someone else (names, comma separated)</span><input id="' + prefix + '-for-other" data-for="' + prefix + '" type="text" autocomplete="off" placeholder="Optional"></label></fieldset>' +
+      '<small id="' + prefix + '-for-hint" class="hint" aria-live="polite"></small>';
+  }
+  function forPayer(prefix, t) { return ($(prefix + '-by').value.trim()) || (t.people || []).filter(Boolean)[0] || 'Me'; }
+  function readFor(prefix, t) {
+    var mode = (document.querySelector('input[name=' + prefix + '-for-mode]:checked') || {}).value || 'shared';
+    if (mode === 'shared') return [];
+    if (mode === 'self') return [forPayer(prefix, t)];
+    var picked = Array.prototype.map.call(document.querySelectorAll('input[name=' + prefix + '-for-who]:checked'), function (x) { return x.value; });
+    return Core.cleanNames(picked.concat(Core.cleanNames(($(prefix + '-for-other') || {}).value || '')));
+  }
+  function forHint(prefix) {
+    var t = trip(), h = $(prefix + '-for-hint'); if (!t || !h) return;
+    var mode = (document.querySelector('input[name=' + prefix + '-for-mode]:checked') || {}).value || 'shared';
+    $(prefix + '-for-people').hidden = mode !== 'some';
+    var payer = forPayer(prefix, t), f = readFor(prefix, t), msg;
+    if (mode === 'shared') msg = 'Shared: split between everyone using the trip’s split.';
+    else if (!f.length) msg = 'Tick at least one person.';
+    else if (f.length === 1 && f[0] === payer) msg = 'Only for ' + payer + ': not split, nobody owes anything for it.';
+    else if (f.indexOf(payer) < 0) msg = (f.length === 1 ? f[0] + ' owes ' : f.join(', ') + ' together owe ') + payer + ' the full amount' + (f.length > 1 ? ' (equal parts).' : '.');
+    else msg = 'Split equally between ' + f.join(', ') + ' only; the rest of the group pays nothing for it.';
+    h.textContent = msg;
+  }
   function openExp(id, preset) {
     var t = trip(); if (!t) { toast('Create a trip first'); location.hash = '#trips'; return; }
     var e = id ? Core.byId(data.exp, id) : null, last = (ui.last || {})[t.id] || {};
@@ -730,6 +790,8 @@
     $('exp-mode').value = e ? e.mode || '' : last.mode || '';
     $('exp-note').value = e ? e.note || '' : '';
     $('exp-pre').checked = e ? !!e.pre : false;
+    forPicker($('exp-for'), 'exp', t, e ? Core.expFor(e) : (preset && preset['for']) || [], e ? Core.expPayer(e, t) : forPayer('exp', t));
+    forHint('exp');
     $('exp-title').textContent = e ? 'Edit expense' : 'Add expense';
     $('exp-delete').hidden = !e; $('exp-save-more').hidden = !!e;
     $('exp-error').hidden = true; $('exp-amount').classList.remove('bad');
@@ -754,7 +816,10 @@
     if (!cat) return err('Pick a category.');
     if (!Core.isIso(d)) return err('Pick a date.', $('exp-date'));
     if (!(rate > 0)) return err('Enter the rate for ' + code + '.', $('exp-rate'));
+    var forWho = readFor('exp', t), forMode = (document.querySelector('input[name=exp-for-mode]:checked') || {}).value;
+    if (forMode === 'some' && !forWho.length) return err('Tick who this was spent for, or choose “Everyone”.');
     var rec = editingId ? Core.byId(data.exp, editingId) : { id: Core.newId(), trip: t.id };
+    if (forWho.length) rec['for'] = forWho; else delete rec['for'];
     Object.assign(rec, { d: d, cat: cat, a: a, cur: code, rate: rate, by: $('exp-by').value.trim(), mode: $('exp-mode').value.trim(),
       note: $('exp-note').value.trim(), pre: $('exp-pre').checked ? 1 : 0, t: now() });
     if (!editingId) data.exp.push(rec);
@@ -783,16 +848,21 @@
       '<label class="field"><span>Category</span><select id="rf-cat">' + cats.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === r.cat ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select></label>' +
       '<div class="row2"><label class="field grow"><span>Paid by</span><input id="rf-by" type="text" list="people-list" value="' + esc(r.by) + '"></label>' +
       '<label class="field grow"><span>Payment mode</span><input id="rf-mode" type="text" list="mode-list" value="' + esc(r.mode) + '"></label></div>' +
+      '<div id="rf-for" class="field for-box"></div>' +
       '<label class="field"><span>Note</span><input id="rf-note" type="text" value="' + esc(r.note) + '" placeholder="e.g. Metro pass"></label>' +
       '<p id="rf-error" class="error" role="alert" hidden></p>' +
       '<div class="dialog-actions">' + (r.id ? '<button type="button" class="btn danger-text" data-action="rec-del" data-id="' + esc(r.id) + '">Delete</button>' : '') +
       '<span class="spacer"></span><button type="button" class="btn" data-action="close-dialog">Cancel</button><button type="submit" class="btn primary" data-id="' + esc(r.id || '') + '">Save</button></div></form>');
     fillPeople(t);
+    forPicker($('rf-for'), 'rf', t, Core.expFor(r), r.by || forPayer('rf', t)); forHint('rf');
   }
   function saveRec(id) {
     var t = trip(), a = Core.parseAmount($('rf-a').value);
     if (a == null || a === 0) { $('rf-error').textContent = 'Enter an amount.'; $('rf-error').hidden = false; return; }
+    var forWho = readFor('rf', t), forMode = (document.querySelector('input[name=rf-for-mode]:checked') || {}).value;
+    if (forMode === 'some' && !forWho.length) { $('rf-error').textContent = 'Tick who this is for, or choose “Everyone”.'; $('rf-error').hidden = false; return; }
     var r = id ? Core.byId(data.rec, id) : { id: Core.newId(), trip: t.id };
+    if (forWho.length) r['for'] = forWho; else delete r['for'];
     Object.assign(r, { a: a, cur: $('rf-cur').value, cat: $('rf-cat').value, by: $('rf-by').value.trim(), mode: $('rf-mode').value.trim(), note: $('rf-note').value.trim(), t: now() });
     if (!id) data.rec.push(r);
     ui.recOpen = true; saveUi();
@@ -853,7 +923,7 @@
     for (var i = 1; i < rows.length; i++) {
       if (Core.isIso(rows[i][0])) ws[X.utils.encode_cell({ r: i, c: 0 })] = { t: 'n', v: Core.isoToSerial(rows[i][0]), z: 'dd-mmm-yyyy' };
     }
-    ws['!cols'] = [14, 22, 12, 10, 9, 14, 12, 30, 9, 20, 8].map(function (w) { return { wch: w }; });
+    ws['!cols'] = [14, 22, 12, 10, 9, 14, 16, 12, 30, 9, 20, 8].map(function (w) { return { wch: w }; });
     return ws;
   }
   function helpSheets(X, wb, t) {
@@ -867,6 +937,7 @@
       ['5. Currency: 3-letter code. Empty means the trip\'s home currency' + (t ? ' (' + t.cur + ')' : '') + '.'],
       ['6. Rate: how much 1 unit of that currency is in home currency. Empty uses the trip rate.'],
       ['7. Paid by, Mode, Note: optional. Prepaid: yes for things booked in advance.'],
+      ['   For: who it was spent for. Empty = shared by everyone. Your own name (same as Paid by) = only yours, not split. Other names, comma separated = only they pay, they owe the payer.'],
       ['8. ID: leave empty for new rows. Exported rows have one – keep it so your edits update that expense.'],
       ['9. Delete: yes removes the expense with that ID.'], [''],
       ['Then in the app: Settings → Import from Excel. You see a summary before anything is saved.']];
@@ -1403,6 +1474,13 @@
     if (el.id === 'json-file' && el.files[0]) restoreJson(el.files[0]);
     if (el.id === 'excel-file' && el.files[0]) readExcel(el.files[0]);
     if (el.id === 'doc-file' && el.files.length) uploadDocs(Array.prototype.slice.call(el.files), el.dataset.item || '');
+    if (el.dataset && el.dataset.for) {
+      if (el.type === 'radio' && el.value === 'some' && !document.querySelector('input[name=' + el.dataset.for + '-for-who]:checked')) {
+        var t0 = trip(), payer = forPayer(el.dataset.for, t0), boxes = document.querySelectorAll('input[name=' + el.dataset.for + '-for-who]');
+        Array.prototype.forEach.call(boxes, function (b) { if (b.value !== payer && !document.querySelector('input[name=' + el.dataset.for + '-for-who]:checked')) b.checked = true; });
+      }
+      forHint(el.dataset.for);
+    }
     if (el.name === 'cf-mode') {
       $('cf-people').hidden = el.value !== 'some';
       if (el.value === 'some' && !document.querySelector('input[name=cf-who]:checked')) { var first = document.querySelector('input[name=cf-who]'); if (first) first.checked = true; }
@@ -1412,6 +1490,8 @@
     var el = e.target;
     if (el.id === 'exp-amount' || el.id === 'exp-rate') { el.classList.remove('bad'); expHints(); }
     if (el.id === 'tf-cur' || el.id === 'tf-tcur') rateLabel();
+    if (el.id === 'exp-by' || el.id === 'exp-for-other') forHint('exp');
+    if (el.id === 'rf-by' || el.id === 'rf-for-other') forHint('rf');
   });
   document.addEventListener('toggle', function (e) {
     if (e.target.dataset && e.target.dataset.toggle === 'rec') { ui.recOpen = e.target.open; saveUi(); }

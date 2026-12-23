@@ -343,6 +343,14 @@ details.box[open] { padding-bottom: 14px; }
   text-decoration: underline dotted; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; }
 .people-pick { border: 0; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 0 18px; }
 .people-pick[hidden] { display: none; }
+/* "Spent for whom" picker */
+.for-box { gap: 8px; }
+.for-box > .lbl { font-size: .84rem; font-weight: 650; color: var(--muted); }
+.for-box .people-pick { margin: 0; }
+.for-box .for-other { flex: 1 1 100%; margin: 0 0 4px; }
+.tag.for-tag { background: var(--sea-bg, var(--sunken)); color: var(--sea, var(--ink)); }
+.split-note { margin-bottom: 8px; }
+.grid.split .sub { display: block; white-space: normal; min-width: 7em; max-width: 12em; margin-left: auto; line-height: 1.3; }
 .chk-alerts { list-style: none; margin: 0; padding: 0; }
 .chk-alerts li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); }
 .chk-alerts li:first-child { border-top: 0; }

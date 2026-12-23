@@ -23,8 +23,8 @@ trips [ { id, name, dest, start, end, n (travellers), cur (home code), tcur (tri
           people [names], split { mode: equal|custom, w { name: weight } }, t, del } ]
 cats  [ { id, trip, name, o, t, del } ]
 lines [ { id, trip, cat, amt, basis total|day|person|pday, cur, note, t, del } ]
-exp   [ { id, trip, d, cat, a, cur, rate, by, mode, note, pre (0|1), rc (recurring id), t, del } ]
-rec   [ { id, trip, cat, a, cur, by, mode, note, t, del } ]
+exp   [ { id, trip, d, cat, a, cur, rate, by, for [names], mode, note, pre (0|1), rc (recurring id), t, del } ]
+rec   [ { id, trip, cat, a, cur, by, for [names], mode, note, t, del } ]
 trips[].folder = { id, name } (Drive folder for the trip's documents), trips[].wantFolder = 1 while it still has to be made
 chk[].files   = [ { id, name, url } ]  (Drive files attached to a checklist item)
 chk   [ { id, trip, text, grp (section), who [names] (empty = every traveller), due, note, o, t, del } ]   (schema 2)
@@ -53,3 +53,11 @@ Merging is symmetric and idempotent, so two diverging copies (one offline) conve
 4. Expenses without a "paid by" are treated as paid by the first traveller for the split.
 5. Scope: full `drive` scope by default (the folder-link approach needs it); `drive.file` works if
    the folder link is left empty — see README.
+
+## Spent for whom (`trip-v4`)
+- `exp.for` / `rec.for`: optional list of names. Missing or empty = shared (trip split). `[payer]` = personal, not split.
+  Names without the payer = those people owe the payer the full amount. Several names including the payer = equal split among them only.
+- `settle()` splits only the shared pool by the trip weights; amounts "for" people are charged to them directly (equal parts).
+  Returns `shared` and `direct` totals, and per person `pooled`, `direct`, `own`.
+- Budget, actual, projection and reports are unaffected: the expense still counts once in the trip totals.
+- Excel gets a `For` column (comma-separated names); files without it import as shared.

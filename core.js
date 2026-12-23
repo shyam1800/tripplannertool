@@ -419,15 +419,40 @@
   }
 
   /* ---------- who paid, who owes ---------- */
+  /* Who an expense was spent for. Empty list = shared by the whole group (uses the trip's split).
+     ['Asha'] when Asha paid = her own spend, not split. ['Ravi'] when Asha paid = Ravi owes Asha all of it.
+     Several names = split equally between just those people. */
+  function cleanNames(v) {
+    var list = Array.isArray(v) ? v : String(v == null ? '' : v).split(/[,;]/);
+    var out = [];
+    list.forEach(function (x) { x = String(x == null ? '' : x).trim(); if (x && out.indexOf(x) < 0) out.push(x); });
+    return out;
+  }
+  function expFor(e) { return cleanNames(e && e['for']); }
+  function expPayer(e, trip) { return (e.by || '').trim() || ((trip && trip.people) || []).filter(Boolean)[0] || 'Me'; }
+  /* 'shared' | 'self' (only for the payer) | 'other' (only for people other than the payer) | 'some' (a group that includes the payer) */
+  function forKind(e, trip) {
+    var f = expFor(e), payer = expPayer(e, trip);
+    if (!f.length) return 'shared';
+    if (f.length === 1 && f[0] === payer) return 'self';
+    return f.indexOf(payer) < 0 ? 'other' : 'some';
+  }
   function settle(data, tripId) {
     var trip = getTrip(data, tripId);
     var people = (trip.people || []).filter(Boolean).slice();
-    var paid = Object.create(null), total = 0, unconverted = 0;
+    var paid = Object.create(null), direct = Object.create(null), own = Object.create(null);
+    var total = 0, pool = 0, directTotal = 0, unconverted = 0;
+    function addPerson(p) { if (people.indexOf(p) < 0) people.push(p); }
     tripExp(data, tripId).forEach(function (e) {
       var v = expHome(e, trip); if (v == null) { unconverted++; return; }
-      var who = (e.by || '').trim() || people[0] || 'Me';
-      if (people.indexOf(who) < 0) people.push(who);
+      var who = expPayer(e, trip), f = expFor(e);
+      addPerson(who);
       paid[who] = (paid[who] || 0) + v; total += v;
+      if (!f.length) { pool += v; return; }
+      // Spent for specific people: only they carry it, equally. Never goes into the shared pool.
+      directTotal += v;
+      f.forEach(function (p) { addPerson(p); direct[p] = (direct[p] || 0) + v / f.length; });
+      if (f.length === 1 && f[0] === who) own[who] = (own[who] || 0) + v;
     });
     var split = trip.split || { mode: 'equal' }, w = Object.create(null), wSum = 0;
     var members = (trip.people || []).filter(Boolean);
@@ -438,8 +463,8 @@
     });
     if (!wSum) { people.forEach(function (p) { w[p] = 1; }); wSum = people.length || 1; }
     var rows = people.map(function (p) {
-      var share = total * w[p] / wSum, pd = paid[p] || 0;
-      return { name: p, paid: pd, share: share, weight: w[p] / wSum, net: pd - share };
+      var pooled = pool * w[p] / wSum, dir = direct[p] || 0, share = pooled + dir, pd = paid[p] || 0;
+      return { name: p, paid: pd, share: share, pooled: pooled, direct: dir, own: own[p] || 0, weight: w[p] / wSum, net: pd - share };
     });
     // Greedy settlement: biggest debtor pays biggest creditor.
     var debt = rows.filter(function (r) { return r.net < -0.005; }).map(function (r) { return { name: r.name, v: -r.net }; });
@@ -454,7 +479,7 @@
       if (debt[i].v <= 0.005) i++;
       if (cred[j].v <= 0.005) j++;
     }
-    return { total: total, people: rows, transfers: transfers, unconverted: unconverted };
+    return { total: total, shared: pool, direct: directTotal, people: rows, transfers: transfers, unconverted: unconverted };
   }
 
   /* ---------- trips ---------- */
@@ -517,6 +542,7 @@
   function recRecord(item, dateIso, trip, now) {
     var rec = { id: recId(item, dateIso), trip: item.trip, d: dateIso, cat: item.cat, a: item.a, cur: item.cur || trip.cur,
       rate: rateOf(trip, item.cur || trip.cur, null) || 0, by: item.by || '', mode: item.mode || '', note: item.note || '', pre: 0, rc: item.id, t: now };
+    if (expFor(item).length) rec['for'] = expFor(item);
     return rec;
   }
   function applyRecurring(data, tripId, dateIso, now) {
@@ -533,12 +559,12 @@
   }
 
   /* ---------- Excel rows (the app turns these into a sheet with SheetJS) ---------- */
-  var EXP_COLS = ['Date', 'Category', 'Amount', 'Currency', 'Rate', 'Paid by', 'Mode', 'Note', 'Prepaid', 'ID', 'Delete'];
+  var EXP_COLS = ['Date', 'Category', 'Amount', 'Currency', 'Rate', 'Paid by', 'For', 'Mode', 'Note', 'Prepaid', 'ID', 'Delete'];
   function exportRows(data, tripId) {
     var trip = getTrip(data, tripId), cats = Object.create(null);
     data.cats.forEach(function (c) { if (c.trip === tripId) cats[c.id] = c.name; });
     var rows = tripExp(data, tripId).slice().sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; }).map(function (e) {
-      return [e.d, cats[e.cat] || '', e.a, e.cur || trip.cur, (e.cur && e.cur !== trip.cur) ? e.rate || '' : 1, e.by || '', e.mode || '', e.note || '', e.pre ? 'yes' : '', e.id, ''];
+      return [e.d, cats[e.cat] || '', e.a, e.cur || trip.cur, (e.cur && e.cur !== trip.cur) ? e.rate || '' : 1, e.by || '', expFor(e).join(', '), e.mode || '', e.note || '', e.pre ? 'yes' : '', e.id, ''];
     });
     return [EXP_COLS.slice()].concat(rows);
   }
@@ -587,8 +613,8 @@
       var key = cname.toLowerCase(), cat = catBy[key] || null;
       if (!cat) plan.missing[key] = cname;
       var rec = { trip: tripId, d: d, cat: cat, catName: cname, a: a, cur: code, rate: rate,
-        by: String(cell(r, 'Paid by')).trim(), mode: String(cell(r, 'Mode')).trim(), note: String(cell(r, 'Note')).trim(), pre: yes(cell(r, 'Prepaid')) ? 1 : 0 };
-      if (!id) id = hashId('xl', [tripId, d, key, a, code, rec.by, rec.note].join('|'));
+        by: String(cell(r, 'Paid by')).trim(), 'for': cleanNames(cell(r, 'For')), mode: String(cell(r, 'Mode')).trim(), note: String(cell(r, 'Note')).trim(), pre: yes(cell(r, 'Prepaid')) ? 1 : 0 };
+      if (!id) id = hashId('xl', [tripId, d, key, a, code, rec.by, rec.note].concat(rec['for'].length ? [rec['for'].join(',')] : []).join('|'));
       if (seen[id]) { plan.counts.same++; continue; }       // the same row twice in one file
       seen[id] = 1;
       cur = exp[id];
@@ -601,7 +627,7 @@
   function same(e, r, homeCur) {
     var ec = e.cur || homeCur;
     return e.d === r.d && e.cat === r.cat && +e.a === +r.a && ec === r.cur && (ec === homeCur || +e.rate === +r.rate) &&
-      (e.by || '') === r.by && (e.mode || '') === r.mode && (e.note || '') === r.note && (e.pre ? 1 : 0) === r.pre;
+      (e.by || '') === r.by && expFor(e).join('|') === r['for'].join('|') && (e.mode || '') === r.mode && (e.note || '') === r.note && (e.pre ? 1 : 0) === r.pre;
   }
   /* Apply a plan. Unknown categories are added to the trip when addMissing is true, otherwise those rows are skipped. */
   function applyImport(data, tripId, plan, addMissing, now) {
@@ -621,6 +647,7 @@
       var cat = p.rec.cat || catBy[p.rec.catName.toLowerCase()];
       if (!cat) { skipped++; return; }
       var rec = { id: p.id, trip: tripId, d: p.rec.d, cat: cat, a: p.rec.a, cur: p.rec.cur, rate: p.rec.rate, by: p.rec.by, mode: p.rec.mode, note: p.rec.note, pre: p.rec.pre, t: now };
+      if (p.rec['for'] && p.rec['for'].length) rec['for'] = p.rec['for'].slice();
       var old = exp[p.id];
       if (old) { Object.keys(old).forEach(function (k) { if (!(k in rec) && k !== 'rc') delete old[k]; }); Object.assign(old, rec); }
       else data.exp.push(rec);
@@ -657,6 +684,8 @@
     ex(-1, 'Activities', 3000, 'THB', 'Alex', 'Card', 'Sample day tour');
     ex(0, 'Shopping', 4000, 'INR', 'Sam', 'Card', 'Sample souvenirs');
     ex(0, 'Food', 800, 'THB', 'Alex', 'Cash', 'Street food');
+    data.exp.push({ id: newId(), trip: trip.id, d: todayIso, cat: c.Shopping, a: 1500, cur: 'THB', rate: 2.5, by: 'Alex', 'for': ['Alex'], mode: 'Card', note: 'Sample: Alex\'s own shirt (not split)', pre: 0, t: now });
+    data.exp.push({ id: newId(), trip: trip.id, d: todayIso, cat: c.Shopping, a: 600, cur: 'THB', rate: 2.5, by: 'Alex', 'for': ['Sam'], mode: 'Cash', note: 'Sample: bought for Sam (Sam pays it back)', pre: 0, t: now });
     data.rec.push({ id: newId(), trip: trip.id, cat: c['Local transport'], a: 150, cur: 'THB', by: 'Sam', mode: 'Cash', note: 'Daily metro', t: now });
     var pass = addChkItem(data, trip.id, { grp: 'Documents', text: 'Passport valid for 6+ months' }, now);
     var visa = addChkItem(data, trip.id, { grp: 'Documents', text: 'Visa on arrival form filled' }, now);
@@ -677,6 +706,7 @@
     live: live, byId: byId, getTrip: getTrip, liveTrips: liveTrips, tripCats: tripCats, tripLines: tripLines, tripExp: tripExp, tripRec: tripRec,
     tripDays: tripDays, travellers: travellers, multiplier: multiplier, rateOf: rateOf, lineTotal: lineTotal, lineHome: lineHome, expHome: expHome,
     elapsedDays: elapsedDays, summary: summary, perDay: perDay, shares: shares, cumulative: cumulative, settle: settle,
+    cleanNames: cleanNames, expFor: expFor, expPayer: expPayer, forKind: forKind,
     newTrip: newTrip, duplicateTrip: duplicateTrip, deleteTrip: deleteTrip,
     recId: recId, recForDate: recForDate, recRecord: recRecord, applyRecurring: applyRecurring,
     exportRows: exportRows, planImport: planImport, applyImport: applyImport, sampleTrip: sampleTrip,
